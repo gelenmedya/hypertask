@@ -291,7 +291,7 @@ fn proc_row(p: &ProcInfo, depth: u16) -> Row {
         exe: p.exe.clone(),
         cpu: p.cpu,
         memory: p.memory,
-        io_bps: p.io_bps,
+        io_bps: p.disk_bps.unwrap_or(p.io_bps),
         gpu: p.gpu,
         net_bps: p.net_bps,
         efficiency: p.efficiency,
@@ -458,7 +458,7 @@ fn build_types(snap: &Snapshot, view: &ViewState) -> Vec<Row> {
                 exe: first.exe.clone(),
                 cpu: members.iter().map(|p| p.cpu).sum::<f32>().min(100.0),
                 memory: members.iter().map(|p| p.memory).sum(),
-                io_bps: members.iter().map(|p| p.io_bps).sum(),
+                io_bps: members.iter().map(|p| p.disk_bps.unwrap_or(p.io_bps)).sum(),
                 gpu: members.iter().map(|p| p.gpu).sum::<f32>().min(100.0),
                 net_bps: members.iter().map(|p| p.net_bps).sum(),
                 efficiency: members.iter().all(|p| p.efficiency),
@@ -600,6 +600,7 @@ mod tests {
             cpu,
             memory: mem,
             io_bps: 0,
+            disk_bps: None,
             gpu: 0.0,
             net_bps: None,
             io_read_bps: 0,
@@ -620,6 +621,7 @@ mod tests {
             threads: 0,
             handles: 0,
             net_per_process: false,
+            disk_per_process: false,
             cpu_total: 0.0,
             mem_used: 0,
             mem_total: 0,
@@ -976,5 +978,22 @@ mod tests {
             .find(|r| matches!(r.key, RowKey::App(_)))
             .expect("group row");
         assert_eq!(head.leak, Some(LeakKind::Handles));
+    }
+
+    #[test]
+    fn disk_bps_overrides_io_bps_when_present() {
+        let mut s = types_sample();
+        s.disk_per_process = true;
+        s.procs[2].io_bps = 10_000;
+        s.procs[2].disk_bps = Some(1_200);
+        s.procs[3].io_bps = 20_000;
+        s.procs[3].disk_bps = Some(300);
+        s.procs[4].io_bps = 500;
+        s.procs[4].disk_bps = None;
+        let rows = build_rows(&s, &types_view());
+        let chrome = rows.iter().find(|r| matches!(r.key, RowKey::App(_))).unwrap();
+        assert_eq!(chrome.io_bps, 1_500);
+        let agent = rows.iter().find(|r| r.pid == Some(5)).unwrap();
+        assert_eq!(agent.io_bps, 500);
     }
 }

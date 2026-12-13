@@ -84,6 +84,7 @@ fn main() {
             cx.on_window_closed(|cx, _| {
                 // a trace session outlives its process unless it is stopped
                 win::netetw::stop();
+                win::disketw::stop();
                 cx.quit();
             })
             .detach();

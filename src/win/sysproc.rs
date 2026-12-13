@@ -3,7 +3,8 @@
 //! that refuses `OpenProcess` (a service, an elevated program) still shows its CPU and memory. Only the executable's
 //! path needs a handle, and it is read once per process (`image_path`).
 
-use std::mem::size_of;
+use std::collections::HashMap;
+use std::mem::{align_of, size_of};
 use std::os::windows::ffi::OsStringExt;
 use std::path::PathBuf;
 
@@ -54,8 +55,8 @@ struct UnicodeString {
 }
 
 /// The documented head of `SYSTEM_PROCESS_INFORMATION` with the fields `windows` hides as reserved (layout as in the
-/// Windows SDK's winternl.h and System Informer's phnt). `SYSTEM_THREAD_INFORMATION` entries follow it; they are not
-/// read. Natural `repr(C)` alignment gives the same layout on x64 and ARM64.
+/// Windows SDK's winternl.h and System Informer's phnt). `SYSTEM_THREAD_INFORMATION` (`ThreadEntry`) entries follow it.
+/// Natural `repr(C)` alignment gives the same layout on x64 and ARM64.
 #[repr(C)]
 struct ProcessEntry {
     next_entry_offset: u32,
@@ -94,9 +95,26 @@ struct ProcessEntry {
     other_transfer_count: i64,
 }
 
-/// Reads every process. `buf` is kept by the caller between passes so the answer (about 700 KB for 350 processes)
-/// is not allocated again each second; it is `u64` so the entries are 8-byte aligned.
-pub fn processes(buf: &mut Vec<u64>) -> windows::core::Result<Vec<RawProc>> {
+/// `SYSTEM_THREAD_INFORMATION` (layout from Windows SDK / phnt, 64-bit).
+#[repr(C)]
+struct ThreadEntry {
+    kernel_time: i64,
+    user_time: i64,
+    create_time: i64,
+    wait_time: u32,
+    start_address: usize,
+    unique_process: usize,
+    unique_thread: usize,
+    priority: i32,
+    base_priority: i32,
+    context_switches: u32,
+    thread_state: u32,
+    wait_reason: u32,
+}
+
+/// Reads every process and a ThreadId -> ProcessId map. `buf` is kept by the caller between passes so the answer
+/// (about 700 KB for 350 processes) is not allocated again each second; it is `u64` so the entries are 8-byte aligned.
+pub fn processes_and_threads(buf: &mut Vec<u64>) -> windows::core::Result<(Vec<RawProc>, HashMap<u32, u32>)> {
     if buf.is_empty() {
         buf.resize(128 * 1024, 0); // 1 MiB
     }
@@ -115,14 +133,20 @@ pub fn processes(buf: &mut Vec<u64>) -> windows::core::Result<Vec<RawProc>> {
         status.ok()?;
         let filled = (needed as usize).min(bytes as usize);
         let data = unsafe { std::slice::from_raw_parts(buf.as_ptr().cast::<u8>(), filled) };
-        return Ok(parse(data));
+        return Ok(parse_with_threads(data));
     }
 }
 
-/// Walks the entries of a `SystemProcessInformation` answer. Every entry and name is bounds-checked against the
-/// buffer, so a short or odd answer ends the walk instead of reading past it.
-fn parse(data: &[u8]) -> Vec<RawProc> {
+#[cfg(test)]
+pub fn processes(buf: &mut Vec<u64>) -> windows::core::Result<Vec<RawProc>> {
+    processes_and_threads(buf).map(|(procs, _)| procs)
+}
+
+/// Walks the entries of a `SystemProcessInformation` answer. Every entry, thread entry, and name is bounds-checked
+/// against the buffer, so a short or odd answer ends the walk instead of reading past it.
+fn parse_with_threads(data: &[u8]) -> (Vec<RawProc>, HashMap<u32, u32>) {
     let mut out = Vec::with_capacity(512);
+    let mut threads = HashMap::with_capacity(4096);
     let base = data.as_ptr() as usize;
     let end = base + data.len();
     let mut offset = 0usize;
@@ -149,12 +173,38 @@ fn parse(data: &[u8]) -> Vec<RawProc> {
             pagefile_bytes: e.pagefile_usage as u64,
             base_priority: e.base_priority,
         });
-        if e.next_entry_offset == 0 {
+
+        let entry_end = if e.next_entry_offset != 0 {
+            offset.saturating_add(e.next_entry_offset as usize).min(data.len())
+        } else {
+            data.len()
+        };
+        let mut t_off = offset + size_of::<ProcessEntry>();
+        for _ in 0..e.number_of_threads {
+            if t_off + size_of::<ThreadEntry>() > entry_end
+                || !(base + t_off).is_multiple_of(align_of::<ThreadEntry>())
+            {
+                break;
+            }
+            let t = unsafe { &*data.as_ptr().add(t_off).cast::<ThreadEntry>() };
+            let tid = t.unique_thread as u32;
+            if tid != 0 {
+                threads.insert(tid, t.unique_process as u32);
+            }
+            t_off += size_of::<ThreadEntry>();
+        }
+
+        if e.next_entry_offset == 0 || (e.next_entry_offset as usize) < size_of::<ProcessEntry>() {
             break;
         }
         offset += e.next_entry_offset as usize;
     }
-    out
+    (out, threads)
+}
+
+#[cfg(test)]
+fn parse(data: &[u8]) -> Vec<RawProc> {
+    parse_with_threads(data).0
 }
 
 fn name(s: &UnicodeString, base: usize, end: usize, pid: u32) -> String {
@@ -236,6 +286,43 @@ mod tests {
         assert_eq!(std::mem::offset_of!(ProcessEntry, working_set_size), 144);
         assert_eq!(std::mem::offset_of!(ProcessEntry, read_operation_count), 208);
         assert_eq!(size_of::<ProcessEntry>(), 256);
+    }
+
+    #[test]
+    fn the_thread_layout_matches_the_sdk() {
+        assert_eq!(size_of::<ThreadEntry>(), 80);
+        assert_eq!(std::mem::offset_of!(ThreadEntry, unique_process), 40);
+        assert_eq!(std::mem::offset_of!(ThreadEntry, unique_thread), 48);
+    }
+
+    #[test]
+    fn parse_extracts_threads_per_process() {
+        let total = size_of::<ProcessEntry>() + 2 * size_of::<ThreadEntry>();
+        let mut buf = vec![0u64; total.div_ceil(8)];
+        let bytes = unsafe {
+            std::slice::from_raw_parts_mut(buf.as_mut_ptr().cast::<u8>(), total)
+        };
+        let pe = unsafe { &mut *bytes.as_mut_ptr().cast::<ProcessEntry>() };
+        pe.unique_process_id = 424;
+        pe.number_of_threads = 2;
+        let t0 = unsafe {
+            &mut *bytes.as_mut_ptr().add(size_of::<ProcessEntry>()).cast::<ThreadEntry>()
+        };
+        t0.unique_process = 424;
+        t0.unique_thread = 1001;
+        let t1 = unsafe {
+            &mut *bytes
+                .as_mut_ptr()
+                .add(size_of::<ProcessEntry>() + size_of::<ThreadEntry>())
+                .cast::<ThreadEntry>()
+        };
+        t1.unique_process = 424;
+        t1.unique_thread = 1002;
+        let (procs, threads) = parse_with_threads(bytes);
+        assert_eq!(procs.len(), 1);
+        assert_eq!(procs[0].pid, 424);
+        assert_eq!(threads.get(&1001), Some(&424));
+        assert_eq!(threads.get(&1002), Some(&424));
     }
 
     #[test]
