@@ -127,4 +127,11 @@ pub const EN: &[(&str, &str)] = &[
     ("{used} of {total}", "{used} of {total}"),
     ("Received", "Received"),
     ("Sent", "Sent"),
+    ("Replace Task Manager", "Replace Task Manager"),
+    ("Open Windows Task Manager", "Open Windows Task Manager"),
+    ("HyperTask now replaces Windows Task Manager", "HyperTask now replaces Windows Task Manager"),
+    ("Windows Task Manager replacement disabled", "Windows Task Manager replacement disabled"),
+    ("Could not update Task Manager replacement: {why}.", "Could not update Task Manager replacement: {why}."),
+    ("Administrator rights are required to open Windows Task Manager", "Administrator rights are required to open Windows Task Manager"),
+    ("Could not open Windows Task Manager: {why}.", "Could not open Windows Task Manager: {why}."),
 ];

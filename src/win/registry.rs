@@ -1,9 +1,12 @@
 //! Reading single registry values. Only background threads call these (the look watcher, the hardware reader),
 //! never the UI thread.
 
+use windows::Win32::Foundation::{ERROR_FILE_NOT_FOUND, ERROR_SUCCESS};
 use windows::Win32::System::Registry::{
-    HKEY, HKEY_CURRENT_USER, HKEY_LOCAL_MACHINE, REG_ROUTINE_FLAGS, RRF_RT_REG_BINARY,
-    RRF_RT_REG_DWORD, RRF_RT_REG_SZ, RegGetValueW,
+    HKEY, HKEY_CURRENT_USER, HKEY_LOCAL_MACHINE, KEY_SET_VALUE, KEY_WOW64_64KEY,
+    REG_OPTION_NON_VOLATILE, REG_ROUTINE_FLAGS, REG_SZ, RRF_RT_REG_BINARY, RRF_RT_REG_DWORD,
+    RRF_RT_REG_SZ, RegCloseKey, RegCreateKeyExW, RegDeleteValueW, RegGetValueW, RegOpenKeyExW,
+    RegSetValueExW,
 };
 use windows::core::HSTRING;
 
@@ -47,6 +50,65 @@ fn utf16(raw: &[u8]) -> String {
 /// A text value under HKEY_LOCAL_MACHINE.
 pub fn hklm_string(subkey: &str, value: &str) -> Option<String> {
     read(HKEY_LOCAL_MACHINE, subkey, value, RRF_RT_REG_SZ).map(|raw| utf16(&raw))
+}
+
+/// Writes a string (`REG_SZ`) value under HKEY_LOCAL_MACHINE (64-bit view), creating the key if needed.
+pub fn hklm_set_string(subkey: &str, value: &str, data: &str) -> Result<(), String> {
+    let subkey = HSTRING::from(subkey);
+    let value = HSTRING::from(value);
+    let bytes: Vec<u8> = data
+        .encode_utf16()
+        .chain(Some(0))
+        .flat_map(u16::to_le_bytes)
+        .collect();
+    let mut hkey = HKEY::default();
+    // SAFETY: `subkey` and `value` outlive the calls; `bytes` is valid UTF-16LE with trailing NUL.
+    unsafe {
+        RegCreateKeyExW(
+            HKEY_LOCAL_MACHINE,
+            &subkey,
+            None,
+            None,
+            REG_OPTION_NON_VOLATILE,
+            KEY_SET_VALUE | KEY_WOW64_64KEY,
+            None,
+            &mut hkey,
+            None,
+        )
+        .ok()
+        .map_err(|e| e.to_string())?;
+        let res = RegSetValueExW(hkey, &value, None, REG_SZ, Some(&bytes));
+        let _ = RegCloseKey(hkey);
+        res.ok().map_err(|e| e.to_string())
+    }
+}
+
+/// Removes a value under HKEY_LOCAL_MACHINE (64-bit view). Missing keys or values succeed.
+pub fn hklm_delete_value(subkey: &str, value: &str) -> Result<(), String> {
+    let subkey = HSTRING::from(subkey);
+    let value = HSTRING::from(value);
+    let mut hkey = HKEY::default();
+    // SAFETY: `subkey` and `value` outlive the calls; `hkey` is closed before returning.
+    unsafe {
+        let open = RegOpenKeyExW(
+            HKEY_LOCAL_MACHINE,
+            &subkey,
+            None,
+            KEY_SET_VALUE | KEY_WOW64_64KEY,
+            &mut hkey,
+        );
+        if open == ERROR_FILE_NOT_FOUND {
+            return Ok(());
+        }
+        open.ok().map_err(|e| e.to_string())?;
+        let del = RegDeleteValueW(hkey, &value);
+        let _ = RegCloseKey(hkey);
+        if del == ERROR_SUCCESS || del == ERROR_FILE_NOT_FOUND {
+            Ok(())
+        } else {
+            del.ok().map_err(|e| e.to_string())
+        }
+    }
 }
 
 /// A number under HKEY_LOCAL_MACHINE.

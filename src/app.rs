@@ -20,6 +20,7 @@ use crate::procs::view::ProcessesView;
 use crate::sidebar::{self, Card, SidebarState};
 use crate::snapshot::Snapshot;
 use crate::text;
+use crate::win::shell::TaskMgrReplacement;
 
 /// The pages of the main area, in sidebar order.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -126,6 +127,7 @@ pub struct TaskManager {
     services: Entity<crate::services::ServicesView>,
     last: Option<Arc<Snapshot>>,
     elevated: bool,
+    ifeo: TaskMgrReplacement,
     look: Look,
     sources: Sources,
     histories: Histories,
@@ -175,6 +177,17 @@ impl TaskManager {
             if let Some(hw) = hardware.await {
                 let _ = this.update(cx, |this, cx| {
                     this.hardware = Some(Arc::new(hw));
+                    cx.notify();
+                });
+            }
+        })
+        .detach();
+
+        let ifeo_read = crate::blocking::run("hypertask-ifeo-read", crate::win::shell::taskmgr_replacement);
+        cx.spawn(async move |this, cx| {
+            if let Some(ifeo) = ifeo_read.await {
+                let _ = this.update(cx, |this, cx| {
+                    this.ifeo = ifeo;
                     cx.notify();
                 });
             }
@@ -238,6 +251,7 @@ impl TaskManager {
             services,
             last: None,
             elevated,
+            ifeo: TaskMgrReplacement::Off,
             look,
             sources,
             histories: Histories::default(),
@@ -326,6 +340,51 @@ impl TaskManager {
         .detach();
     }
 
+    pub fn toggle_taskmgr_replacement(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if !self.elevated {
+            self.relaunch_elevated(window, cx);
+            return;
+        }
+        let enable = self.ifeo != TaskMgrReplacement::ThisApp;
+        let job = crate::blocking::run("hypertask-ifeo-write", move || {
+            let res = crate::win::shell::set_taskmgr_replacement(enable);
+            let state = crate::win::shell::taskmgr_replacement();
+            (res, state)
+        });
+        cx.spawn_in(window, async move |this, cx| {
+            let Some((res, state)) = job.await else { return };
+            let _ = this.update_in(cx, |this, window, cx| {
+                this.ifeo = state;
+                match res {
+                    Ok(()) => {
+                        let msg = if enable {
+                            text::ifeo_enabled()
+                        } else {
+                            text::ifeo_disabled()
+                        };
+                        window.push_notification(Notification::info(msg), cx);
+                    }
+                    Err(why) => {
+                        window.push_notification(Notification::error(text::ifeo_failed(&why)), cx);
+                    }
+                }
+                cx.notify();
+            });
+        })
+        .detach();
+    }
+
+    pub fn open_windows_taskmgr(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let job = crate::blocking::run("hypertask-win-taskmgr", crate::win::shell::open_windows_taskmgr);
+        cx.spawn_in(window, async move |_, cx| {
+            let Some(Err(why)) = job.await else { return };
+            let _ = cx.update(|window, cx| {
+                window.push_notification(Notification::error(text::open_taskmgr_failed(&why)), cx);
+            });
+        })
+        .detach();
+    }
+
     fn status_bar(&self) -> AnyElement {
         let p = self.look.palette;
         let mut left = h_flex().gap_4();
@@ -407,6 +466,7 @@ impl Render for TaskManager {
             SidebarState {
                 page: self.page,
                 elevated: self.elevated,
+                ifeo: self.ifeo.clone(),
                 cards: self.cards(),
                 slide,
             },

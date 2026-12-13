@@ -196,6 +196,27 @@ pub fn admin() -> &'static str {
 pub fn elevation_cancelled() -> &'static str {
     t!("Running as administrator was cancelled")
 }
+pub fn replace_taskmgr() -> &'static str {
+    t!("Replace Task Manager")
+}
+pub fn open_windows_taskmgr() -> &'static str {
+    t!("Open Windows Task Manager")
+}
+pub fn ifeo_enabled() -> &'static str {
+    t!("HyperTask now replaces Windows Task Manager")
+}
+pub fn ifeo_disabled() -> &'static str {
+    t!("Windows Task Manager replacement disabled")
+}
+pub fn ifeo_failed(why: &str) -> String {
+    fill(t!("Could not update Task Manager replacement: {why}."), &[("why", why)])
+}
+pub fn taskmgr_needs_admin() -> &'static str {
+    t!("Administrator rights are required to open Windows Task Manager")
+}
+pub fn open_taskmgr_failed(why: &str) -> String {
+    fill(t!("Could not open Windows Task Manager: {why}."), &[("why", why)])
+}
 
 // Status line
 pub fn collecting() -> &'static str {

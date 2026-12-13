@@ -86,4 +86,12 @@ mod tests {
         assert_eq!(p(&["--lang", "--theme", "dark"]).lang, None);
         assert_eq!(p(&["--lang", "--theme", "dark"]).theme.as_deref(), Some("dark"));
     }
+
+    #[test]
+    fn ifeo_target_path_argument_is_ignored() {
+        let a = p(&[r"C:\Windows\System32\taskmgr.exe", "--lang", "fr-FR"]);
+        assert_eq!(a.lang.as_deref(), Some("fr-FR"));
+        assert_eq!(a.theme, None);
+        assert_eq!(a.after, None);
+    }
 }

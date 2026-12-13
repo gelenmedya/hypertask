@@ -2,7 +2,7 @@
 
 use std::os::windows::ffi::OsStrExt;
 use std::os::windows::process::CommandExt;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::sync::OnceLock;
 
 use windows::Win32::Foundation::{CloseHandle, HANDLE};
@@ -123,6 +123,130 @@ pub fn relaunch_elevated() -> bool {
     r.0 as isize > 32
 }
 
+const IFEO_TASKMGR_KEY: &str =
+    r"SOFTWARE\Microsoft\Windows NT\CurrentVersion\Image File Execution Options\taskmgr.exe";
+
+/// Whether Windows launches HyperTask instead of its own Task Manager (via IFEO `Debugger`).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum TaskMgrReplacement {
+    Off,
+    ThisApp,
+    Other(String),
+}
+
+fn normalize_exe_path(s: &str) -> String {
+    let trimmed = s.trim();
+    let unquoted = if let Some(rest) = trimmed.strip_prefix('"') {
+        rest.split('"').next().unwrap_or(rest)
+    } else {
+        trimmed
+    };
+    let normalized = unquoted.trim().replace('/', "\\").to_ascii_lowercase();
+    normalized
+        .strip_prefix(r"\\?\")
+        .unwrap_or(&normalized)
+        .to_string()
+}
+
+fn classify_debugger(raw: Option<&str>, current_exe: Option<&Path>) -> TaskMgrReplacement {
+    let Some(raw) = raw else {
+        return TaskMgrReplacement::Off;
+    };
+    let norm = normalize_exe_path(raw);
+    if norm.is_empty() {
+        return TaskMgrReplacement::Off;
+    }
+    if let Some(exe) = current_exe {
+        let exe_norm = normalize_exe_path(&exe.to_string_lossy());
+        if !exe_norm.is_empty() && norm == exe_norm {
+            return TaskMgrReplacement::ThisApp;
+        }
+    }
+    TaskMgrReplacement::Other(raw.trim().to_string())
+}
+
+/// Reads whether HyperTask is registered as the IFEO `Debugger` for `taskmgr.exe`.
+pub fn taskmgr_replacement() -> TaskMgrReplacement {
+    let raw = crate::win::registry::hklm_string(IFEO_TASKMGR_KEY, "Debugger");
+    let exe = std::env::current_exe().ok();
+    classify_debugger(raw.as_deref(), exe.as_deref())
+}
+
+/// Registers or unregisters HyperTask as the IFEO `Debugger` for `taskmgr.exe`. Needs administrator rights.
+pub fn set_taskmgr_replacement(enable: bool) -> Result<(), String> {
+    if enable {
+        let exe = std::env::current_exe().map_err(|e| e.to_string())?;
+        let quoted = format!("\"{}\"", exe.display());
+        crate::win::registry::hklm_set_string(IFEO_TASKMGR_KEY, "Debugger", &quoted)
+    } else {
+        crate::win::registry::hklm_delete_value(IFEO_TASKMGR_KEY, "Debugger")
+    }
+}
+
+fn system_taskmgr_path() -> PathBuf {
+    use windows::Win32::System::SystemInformation::GetSystemDirectoryW;
+    let mut buf = [0u16; 260];
+    // SAFETY: `buf` is valid for `buf.len()` UTF-16 code units.
+    let len = unsafe { GetSystemDirectoryW(Some(&mut buf)) } as usize;
+    if len > 0 && len < buf.len() {
+        return PathBuf::from(String::from_utf16_lossy(&buf[..len])).join("taskmgr.exe");
+    }
+    PathBuf::from(r"C:\Windows\System32\taskmgr.exe")
+}
+
+/// Opens the built-in Windows Task Manager directly, bypassing any IFEO `Debugger` via `DEBUG_ONLY_THIS_PROCESS`
+/// and immediately detaching the debugger.
+pub fn open_windows_taskmgr() -> Result<(), String> {
+    use windows::Win32::Foundation::ERROR_ELEVATION_REQUIRED;
+    use windows::Win32::System::Diagnostics::Debug::DebugActiveProcessStop;
+    use windows::Win32::System::Threading::{
+        CreateProcessW, DEBUG_ONLY_THIS_PROCESS, PROCESS_INFORMATION, STARTUPINFOW,
+    };
+    use windows::core::PWSTR;
+
+    let exe = system_taskmgr_path();
+    let exe_w: Vec<u16> = exe.as_os_str().encode_wide().chain(Some(0)).collect();
+    let mut cmd_w: Vec<u16> = format!("\"{}\"", exe.display())
+        .encode_utf16()
+        .chain(Some(0))
+        .collect();
+    let si = STARTUPINFOW {
+        cb: size_of::<STARTUPINFOW>() as u32,
+        ..Default::default()
+    };
+    let mut pi = PROCESS_INFORMATION::default();
+
+    // SAFETY: `exe_w` and `cmd_w` are NUL-terminated UTF-16 buffers outliving `CreateProcessW`.
+    let created = unsafe {
+        CreateProcessW(
+            PCWSTR(exe_w.as_ptr()),
+            Some(PWSTR(cmd_w.as_mut_ptr())),
+            None,
+            None,
+            false,
+            DEBUG_ONLY_THIS_PROCESS,
+            None,
+            None,
+            &si,
+            &mut pi,
+        )
+    };
+    if let Err(e) = created {
+        if e.code() == ERROR_ELEVATION_REQUIRED.to_hresult() {
+            return Err(crate::text::taskmgr_needs_admin().to_string());
+        }
+        return Err(e.to_string());
+    }
+
+    // SAFETY: `pi.dwProcessId`, `pi.hThread`, and `pi.hProcess` were initialized by `CreateProcessW`.
+    unsafe {
+        let detach = DebugActiveProcessStop(pi.dwProcessId);
+        let _ = CloseHandle(pi.hThread);
+        let _ = CloseHandle(pi.hProcess);
+        detach.map_err(|e| e.to_string())
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -138,5 +262,29 @@ mod tests {
         let args = ["--lang".to_string(), "ru-RU".to_string()];
         assert_eq!(command_line(&args), "\"--lang\" \"ru-RU\"");
         assert_eq!(command_line(&[]), "");
+    }
+
+    #[test]
+    fn debugger_path_normalization_matches_current_exe() {
+        let exe = Path::new(r"C:\Apps\hypertask.exe");
+        assert_eq!(classify_debugger(None, Some(exe)), TaskMgrReplacement::Off);
+        assert_eq!(classify_debugger(Some("   "), Some(exe)), TaskMgrReplacement::Off);
+        assert_eq!(classify_debugger(Some("\"\""), Some(exe)), TaskMgrReplacement::Off);
+        assert_eq!(
+            classify_debugger(Some(r#""C:\Apps\hypertask.exe""#), Some(exe)),
+            TaskMgrReplacement::ThisApp
+        );
+        assert_eq!(
+            classify_debugger(Some("c:/apps/hypertask.exe"), Some(exe)),
+            TaskMgrReplacement::ThisApp
+        );
+        assert_eq!(
+            classify_debugger(Some(r#"  "C:\Apps\hypertask.exe" --flag  "#), Some(exe)),
+            TaskMgrReplacement::ThisApp
+        );
+        assert_eq!(
+            classify_debugger(Some(r#""D:\Tools\procexp.exe""#), Some(exe)),
+            TaskMgrReplacement::Other(r#""D:\Tools\procexp.exe""#.to_string())
+        );
     }
 }

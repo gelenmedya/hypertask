@@ -748,5 +748,47 @@
   "key": "Sent",
   "tr": "Sent",
   "en": "Sent"
+ },
+ {
+  "id": "fd4974f7",
+  "key": "Replace Task Manager",
+  "tr": "Replace Task Manager",
+  "en": "Replace Task Manager"
+ },
+ {
+  "id": "235542e6",
+  "key": "Open Windows Task Manager",
+  "tr": "Open Windows Task Manager",
+  "en": "Open Windows Task Manager"
+ },
+ {
+  "id": "853f174e",
+  "key": "HyperTask now replaces Windows Task Manager",
+  "tr": "HyperTask now replaces Windows Task Manager",
+  "en": "HyperTask now replaces Windows Task Manager"
+ },
+ {
+  "id": "89376444",
+  "key": "Windows Task Manager replacement disabled",
+  "tr": "Windows Task Manager replacement disabled",
+  "en": "Windows Task Manager replacement disabled"
+ },
+ {
+  "id": "554e5572",
+  "key": "Could not update Task Manager replacement: {why}.",
+  "tr": "Could not update Task Manager replacement: {why}.",
+  "en": "Could not update Task Manager replacement: {why}."
+ },
+ {
+  "id": "7aec0be8",
+  "key": "Administrator rights are required to open Windows Task Manager",
+  "tr": "Administrator rights are required to open Windows Task Manager",
+  "en": "Administrator rights are required to open Windows Task Manager"
+ },
+ {
+  "id": "677644e6",
+  "key": "Could not open Windows Task Manager: {why}.",
+  "tr": "Could not open Windows Task Manager: {why}.",
+  "en": "Could not open Windows Task Manager: {why}."
  }
 ]

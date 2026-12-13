@@ -9,12 +9,14 @@ use crate::app::{Device, Page, TaskManager};
 use crate::chart::sparkline::sparkline;
 use crate::look::Look;
 use crate::text;
+use crate::win::shell::TaskMgrReplacement;
 
 pub const WIDTH: f32 = 176.;
 
 pub struct SidebarState {
     pub page: Page,
     pub elevated: bool,
+    pub ifeo: TaskMgrReplacement,
     pub cards: Vec<Card>,
     /// How far the charts have still to glide after the last point (see `history::slide`).
     pub slide: f32,
@@ -112,6 +114,58 @@ pub fn render(state: SidebarState, look: &Look, cx: &mut Context<TaskManager>) -
         .into_iter()
         .map(|page| nav_item(page, page == state.page, look, cx))
         .collect::<Vec<_>>();
+    let ifeo_active = state.ifeo == TaskMgrReplacement::ThisApp;
+    let ifeo_toggle = h_flex()
+        .id("ifeo-toggle")
+        .gap_2()
+        .px_3()
+        .py_1p5()
+        .rounded_md()
+        .text_xs()
+        .text_color(if ifeo_active { p.text } else { p.text_secondary })
+        .when(ifeo_active, |el| el.bg(p.tab_active))
+        .cursor_pointer()
+        .hover(|s| s.bg(p.hover))
+        .child(if ifeo_active {
+            div()
+                .size(px(6.))
+                .rounded_full()
+                .bg(p.accent)
+                .flex_none()
+                .into_any_element()
+        } else if !state.elevated {
+            Icon::new(IconName::Info)
+                .path("icons/shield.svg")
+                .small()
+                .into_any_element()
+        } else {
+            div()
+                .size(px(6.))
+                .rounded_full()
+                .border_1()
+                .border_color(p.text_tertiary)
+                .flex_none()
+                .into_any_element()
+        })
+        .child(div().flex_1().min_w_0().child(text::replace_taskmgr()))
+        .when(ifeo_active && !state.elevated, |el| {
+            el.child(Icon::new(IconName::Info).path("icons/shield.svg").small())
+        })
+        .on_click(cx.listener(|this, _, window, cx| this.toggle_taskmgr_replacement(window, cx)));
+
+    let open_win_taskmgr = h_flex()
+        .id("open-win-taskmgr")
+        .gap_2()
+        .px_3()
+        .py_1p5()
+        .rounded_md()
+        .text_xs()
+        .text_color(p.text_secondary)
+        .cursor_pointer()
+        .hover(|s| s.bg(p.hover))
+        .child(div().flex_1().min_w_0().child(text::open_windows_taskmgr()))
+        .on_click(cx.listener(|this, _, window, cx| this.open_windows_taskmgr(window, cx)));
+
     let elevation = if state.elevated {
         div()
             .px_3()
@@ -149,6 +203,8 @@ pub fn render(state: SidebarState, look: &Look, cx: &mut Context<TaskManager>) -
         .child(v_flex().gap_1p5().pb_3().children(cards))
         .children(nav)
         .child(div().flex_1())
+        .child(ifeo_toggle)
+        .child(open_win_taskmgr)
         .child(elevation)
         .into_any_element()
 }
