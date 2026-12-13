@@ -26,6 +26,7 @@ env_logger = "0.11"
 embed-resource = "3"
 
 [target.'cfg(windows)'.dependencies]
+rf-startup = { git = "https://github.com/iampaulc/rustyfiles", branch = "feat/rf-startup" }
 windows = { version = "0.62", features = [
     "Wdk_System_SystemInformation",
     "Win32_Foundation",

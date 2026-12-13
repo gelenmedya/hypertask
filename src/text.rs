@@ -21,10 +21,6 @@ pub fn tab_services() -> &'static str {
     t!("Services")
 }
 
-pub fn not_built_yet(page: &str) -> String {
-    fill(t!("The {page} page isn't built yet"), &[("page", page)])
-}
-
 // Sidebar cards
 pub fn card_cpu() -> &'static str {
     t!("CPU")
@@ -357,6 +353,32 @@ pub fn service_failed(name: &str, why: &str) -> String {
 }
 pub fn service_did_not_stop() -> &'static str {
     t!("the service did not stop within 30 seconds")
+}
+
+// Startup apps
+pub fn col_source() -> &'static str {
+    t!("Source")
+}
+pub fn col_command() -> &'static str {
+    t!("Command")
+}
+pub fn search_startup() -> &'static str {
+    t!("Search by name, command or source")
+}
+pub fn startup_enable() -> &'static str {
+    t!("Enable")
+}
+pub fn startup_disable() -> &'static str {
+    t!("Disable")
+}
+pub fn startup_unknown() -> &'static str {
+    t!("Unknown")
+}
+pub fn startup_refresh() -> &'static str {
+    t!("Refresh")
+}
+pub fn startup_failed(name: &str, why: &str) -> String {
+    fill(t!("Could not change “{name}”: {why}."), &[("name", name), ("why", why)])
 }
 
 // Ending processes

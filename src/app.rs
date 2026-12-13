@@ -123,6 +123,7 @@ const GLIDE_FRAME: std::time::Duration = std::time::Duration::from_millis(33);
 pub struct TaskManager {
     page: Page,
     processes: Entity<ProcessesView>,
+    startup: Entity<crate::startup::StartupView>,
     services: Entity<crate::services::ServicesView>,
     last: Option<Arc<Snapshot>>,
     elevated: bool,
@@ -166,6 +167,8 @@ impl TaskManager {
         let elevated = crate::win::shell::is_elevated();
         let processes = cx.new(|cx| ProcessesView::new(elevated, window, cx));
         processes.update(cx, |p, cx| p.set_look(&look, cx));
+        let startup = cx.new(|cx| crate::startup::StartupView::new(window, cx));
+        startup.update(cx, |s, cx| s.set_look(&look, cx));
         let services = cx.new(|cx| crate::services::ServicesView::new(elevated, window, cx));
         services.update(cx, |s, cx| s.set_look(&look, cx));
 
@@ -235,6 +238,7 @@ impl TaskManager {
         Self {
             page: Page::Processes,
             processes,
+            startup,
             services,
             last: None,
             elevated,
@@ -254,6 +258,7 @@ impl TaskManager {
             self.look = next;
             look::apply(&next, window, cx);
             self.processes.update(cx, |p, cx| p.set_look(&next, cx));
+            self.startup.update(cx, |s, cx| s.set_look(&next, cx));
             self.services.update(cx, |s, cx| s.set_look(&next, cx));
             cx.notify();
         }
@@ -261,6 +266,7 @@ impl TaskManager {
 
     pub fn open(&mut self, page: Page, cx: &mut Context<Self>) {
         self.page = page;
+        self.startup.update(cx, |s, cx| s.set_shown(page == Page::Startup, cx));
         self.services.update(cx, |s, cx| s.set_shown(page == Page::Services, cx));
         cx.notify();
     }
@@ -380,6 +386,7 @@ impl Render for TaskManager {
             // cached: the charts' glide redraws the window every frame for a moment after each snapshot, and the
             // tables, which haven't changed, are then taken from the previous frame instead of laid out again
             Page::Processes => self.processes.clone().cached(StyleRefinement::default().size_full()).into_any_element(),
+            Page::Startup => self.startup.clone().cached(StyleRefinement::default().size_full()).into_any_element(),
             Page::Services => self.services.clone().cached(StyleRefinement::default().size_full()).into_any_element(),
             // built only while open: a hidden page does no work
             Page::Performance => perf::render(
@@ -394,14 +401,6 @@ impl Render for TaskManager {
                 &self.perf_focus.clone(),
                 cx,
             ),
-            other => div()
-                .size_full()
-                .flex()
-                .items_center()
-                .justify_center()
-                .text_color(p.text_secondary)
-                .child(text::not_built_yet(other.label()))
-                .into_any_element(),
         };
         let sidebar = sidebar::render(
             SidebarState {

@@ -19,6 +19,7 @@ mod services;
 mod procs;
 mod sidebar;
 mod snapshot;
+mod startup;
 mod text;
 mod win;
 
