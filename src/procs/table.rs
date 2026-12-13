@@ -170,7 +170,11 @@ impl ProcTable {
         match col_ix {
             2 => Some(format::percent(s.cpu_total)),
             3 if s.mem_total > 0 => Some(format::percent((s.mem_used as f64 / s.mem_total as f64 * 100.0) as f32)),
-            4 => Some(format::rate(s.procs.iter().map(|p| p.io_bps).sum())),
+            4 => Some(format::rate(if s.disk_per_process {
+                s.procs.iter().filter_map(|p| p.disk_bps).sum()
+            } else {
+                s.procs.iter().map(|p| p.io_bps).sum()
+            })),
             5 => s.devices.gpu.map(format::percent),
             // the whole machine's traffic, from the adapters' counters: known even unelevated
             6 => s
@@ -269,6 +273,7 @@ impl TableDelegate for ProcTable {
         let def = &COLUMNS[col_ix];
         let total = self.column_total(col_ix);
         let net_counted = self.snap.as_ref().is_some_and(|s| s.net_per_process);
+        let disk_counted = self.snap.as_ref().is_some_and(|s| s.disk_per_process);
         let (text, muted) = (self.palette.text, self.palette.text_secondary);
         div()
             .id(def.key)
@@ -286,7 +291,12 @@ impl TableDelegate for ProcTable {
                 None => el.child((def.title)()),
             })
             .when(def.sort == Some(SortKey::Io), |el| {
-                el.tooltip(|window, cx| Tooltip::new(text::col_io_tooltip()).build(window, cx))
+                let tip = if disk_counted {
+                    text::col_disk_io_tooltip()
+                } else {
+                    text::col_io_tooltip()
+                };
+                el.tooltip(move |window, cx| Tooltip::new(tip).build(window, cx))
             })
             .when(def.sort == Some(SortKey::Net) && !net_counted, |el| {
                 el.tooltip(|window, cx| Tooltip::new(text::col_network_tooltip()).build(window, cx))

@@ -174,6 +174,12 @@
   "en": "Reads and writes per second through files, devices and pipes: not only the disk"
  },
  {
+  "id": "9d7a52e4",
+  "key": "Disk read and write bytes per second per process",
+  "tr": "Disk read and write bytes per second per process",
+  "en": "Disk read and write bytes per second per process"
+ },
+ {
   "id": "14ffc1f7",
   "key": "Search by name or PID",
   "tr": "Search by name or PID",
