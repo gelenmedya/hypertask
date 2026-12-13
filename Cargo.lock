@@ -2943,6 +2943,24 @@ dependencies = [
 ]
 
 [[package]]
+name = "hypertask"
+version = "0.1.1"
+dependencies = [
+ "anyhow",
+ "embed-resource",
+ "env_logger",
+ "futures",
+ "gpui-kit",
+ "image",
+ "log",
+ "rf-startup",
+ "serde",
+ "serde_json",
+ "toml 0.8.23",
+ "windows 0.62.2",
+]
+
+[[package]]
 name = "iana-time-zone"
 version = "0.1.65"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -5354,6 +5372,14 @@ dependencies = [
 ]
 
 [[package]]
+name = "rf-startup"
+version = "1.2.1"
+source = "git+https://github.com/iampaulc/rustyfiles?branch=feat%2Frf-startup#07700d0957c1672683a825df165b6d126bff35c6"
+dependencies = [
+ "windows 0.62.2",
+]
+
+[[package]]
 name = "rgb"
 version = "0.8.53"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -6289,23 +6315,6 @@ name = "target-features"
 version = "0.1.6"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "c1bbb9f3c5c463a01705937a24fdabc5047929ac764b2d5b9cf681c1f5041ed5"
-
-[[package]]
-name = "hypertask"
-version = "0.1.1"
-dependencies = [
- "anyhow",
- "embed-resource",
- "env_logger",
- "futures",
- "gpui-kit",
- "image",
- "log",
- "serde",
- "serde_json",
- "toml 0.8.23",
- "windows 0.62.2",
-]
 
 [[package]]
 name = "tauri-winrt-notification"

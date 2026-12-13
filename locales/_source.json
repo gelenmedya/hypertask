@@ -24,12 +24,6 @@
   "en": "Services"
  },
  {
-  "id": "eacd8b07",
-  "key": "The {page} page isn't built yet",
-  "tr": "The {page} page isn't built yet",
-  "en": "The {page} page isn't built yet"
- },
- {
   "id": "3c2510a9",
   "key": "CPU",
   "tr": "CPU",
@@ -370,6 +364,48 @@
   "key": "the service did not stop within 30 seconds",
   "tr": "the service did not stop within 30 seconds",
   "en": "the service did not stop within 30 seconds"
+ },
+ {
+  "id": "61e2a3f8",
+  "key": "Source",
+  "tr": "Source",
+  "en": "Source"
+ },
+ {
+  "id": "c67c8f52",
+  "key": "Command",
+  "tr": "Command",
+  "en": "Command"
+ },
+ {
+  "id": "7ea71724",
+  "key": "Search by name, command or source",
+  "tr": "Search by name, command or source",
+  "en": "Search by name, command or source"
+ },
+ {
+  "id": "8614a9ee",
+  "key": "Enable",
+  "tr": "Enable",
+  "en": "Enable"
+ },
+ {
+  "id": "fe508d03",
+  "key": "Disable",
+  "tr": "Disable",
+  "en": "Disable"
+ },
+ {
+  "id": "cc200e59",
+  "key": "Unknown",
+  "tr": "Unknown",
+  "en": "Unknown"
+ },
+ {
+  "id": "0815aad4",
+  "key": "Refresh",
+  "tr": "Refresh",
+  "en": "Refresh"
  },
  {
   "id": "cf93764a",
