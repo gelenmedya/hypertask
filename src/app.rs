@@ -28,14 +28,16 @@ pub enum Page {
     Performance,
     Startup,
     Services,
+    Connections,
 }
 
 impl Page {
-    pub const ALL: [Page; 4] = [
+    pub const ALL: [Page; 5] = [
         Page::Processes,
         Page::Performance,
         Page::Startup,
         Page::Services,
+        Page::Connections,
     ];
 
     pub fn label(self) -> &'static str {
@@ -44,6 +46,7 @@ impl Page {
             Page::Performance => text::tab_performance(),
             Page::Startup => text::tab_startup(),
             Page::Services => text::tab_services(),
+            Page::Connections => text::tab_connections(),
         }
     }
 
@@ -53,6 +56,7 @@ impl Page {
             Page::Performance => "page-performance",
             Page::Startup => "page-startup",
             Page::Services => "page-services",
+            Page::Connections => "page-connections",
         }
     }
 }
@@ -124,6 +128,7 @@ pub struct TaskManager {
     page: Page,
     processes: Entity<ProcessesView>,
     services: Entity<crate::services::ServicesView>,
+    connections: Entity<crate::connections::ConnectionsView>,
     last: Option<Arc<Snapshot>>,
     elevated: bool,
     look: Look,
@@ -172,6 +177,8 @@ impl TaskManager {
         processes.update(cx, |p, cx| p.set_look(&look, cx));
         let services = cx.new(|cx| crate::services::ServicesView::new(elevated, window, cx));
         services.update(cx, |s, cx| s.set_look(&look, cx));
+        let connections = cx.new(|cx| crate::connections::ConnectionsView::new(window, cx));
+        connections.update(cx, |c, cx| c.set_look(&look, cx));
 
         // the firmware table and the graphics adapters take a moment to read: never on the UI thread
         // the Start menu shortcut: pointed at this copy when an update moved the add-on, then read for the sidebar
@@ -210,6 +217,8 @@ impl TaskManager {
                     // window never holds, so a Ctrl let go elsewhere can't leave the list stuck.
                     let hold = window.is_window_active() && window.modifiers().control;
                     this.processes.update(cx, |p, cx| p.apply(snap.clone(), hold, cx));
+                    // process names for the Connections tab (empty while it is hidden, so this costs nothing then)
+                    this.connections.update(cx, |c, cx| c.set_snapshot_names(&snap, cx));
                     this.histories.push(&snap);
                     this.last = Some(snap);
                     this.pushed_at = Some(std::time::Instant::now());
@@ -260,6 +269,7 @@ impl TaskManager {
             page: Page::Processes,
             processes,
             services,
+            connections,
             last: None,
             elevated,
             look,
@@ -281,6 +291,7 @@ impl TaskManager {
             look::apply(&next, window, cx);
             self.processes.update(cx, |p, cx| p.set_look(&next, cx));
             self.services.update(cx, |s, cx| s.set_look(&next, cx));
+            self.connections.update(cx, |c, cx| c.set_look(&next, cx));
             cx.notify();
         }
     }
@@ -288,6 +299,7 @@ impl TaskManager {
     pub fn open(&mut self, page: Page, cx: &mut Context<Self>) {
         self.page = page;
         self.services.update(cx, |s, cx| s.set_shown(page == Page::Services, cx));
+        self.connections.update(cx, |c, cx| c.set_shown(page == Page::Connections, cx));
         cx.notify();
     }
 
@@ -426,6 +438,11 @@ impl Render for TaskManager {
             // tables, which haven't changed, are then taken from the previous frame instead of laid out again
             Page::Processes => self.processes.clone().cached(StyleRefinement::default().size_full()).into_any_element(),
             Page::Services => self.services.clone().cached(StyleRefinement::default().size_full()).into_any_element(),
+            Page::Connections => self
+                .connections
+                .clone()
+                .cached(StyleRefinement::default().size_full())
+                .into_any_element(),
             // built only while open: a hidden page does no work
             Page::Performance => perf::render(
                 PerfState {

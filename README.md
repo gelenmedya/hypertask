@@ -104,6 +104,15 @@ line), as Task Manager does. You can search it by name, description or PID, sort
 restart a service, open `services.msc`, or use Search online. The list is read every 3 s, and only while the tab is
 shown. Changing a service usually needs administrator rights, and the error says so.
 
+## Connections
+
+Every TCP and UDP endpoint on the machine, with its owning process, local and remote address and (for TCP) state,
+read from the IP Helper owner tables: what `netstat -ano` shows, with the process name filled in from the collector's
+snapshots where it can be read. Searchable by port, address, process name or PID and sortable by any column; Search
+online from the context menu looks the process up on the web. The list is read on a background thread every 3 s, and
+only while the tab is shown. It is read-only: closing a connection needs administrator rights, so no close button is
+offered yet.
+
 **Startup apps** is not built yet. It will read and switch startup entries through the crate rustyfiles is splitting
 out of its shell runner ([gelenmedya/rustyfiles#1156](https://github.com/gelenmedya/rustyfiles/issues/1156)), so both
 read the same places.
