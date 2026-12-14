@@ -808,5 +808,113 @@
   "key": "Couldn't change the shortcut key: {why}",
   "tr": "Couldn't change the shortcut key: {why}",
   "en": "Couldn't change the shortcut key: {why}"
+ },
+ {
+  "id": "25db363e",
+  "key": "Connections",
+  "tr": "Connections",
+  "en": "Connections"
+ },
+ {
+  "id": "0a3d6d1a",
+  "key": "Process",
+  "tr": "Process",
+  "en": "Process"
+ },
+ {
+  "id": "4a57ebd5",
+  "key": "Protocol",
+  "tr": "Protocol",
+  "en": "Protocol"
+ },
+ {
+  "id": "eef3b348",
+  "key": "Local address",
+  "tr": "Local address",
+  "en": "Local address"
+ },
+ {
+  "id": "5e23cdf7",
+  "key": "Remote address",
+  "tr": "Remote address",
+  "en": "Remote address"
+ },
+ {
+  "id": "3f02d231",
+  "key": "Search by port, address or process",
+  "tr": "Search by port, address or process",
+  "en": "Search by port, address or process"
+ },
+ {
+  "id": "1eae9182",
+  "key": "{n} connections",
+  "tr": "{n} connections",
+  "en": "{n} connections"
+ },
+ {
+  "id": "6803cec6",
+  "key": "Listen",
+  "tr": "Listen",
+  "en": "Listen"
+ },
+ {
+  "id": "411fce01",
+  "key": "Syn sent",
+  "tr": "Syn sent",
+  "en": "Syn sent"
+ },
+ {
+  "id": "a4c19c28",
+  "key": "Syn received",
+  "tr": "Syn received",
+  "en": "Syn received"
+ },
+ {
+  "id": "bd796d2d",
+  "key": "Established",
+  "tr": "Established",
+  "en": "Established"
+ },
+ {
+  "id": "07bd21b8",
+  "key": "Fin wait 1",
+  "tr": "Fin wait 1",
+  "en": "Fin wait 1"
+ },
+ {
+  "id": "0abd2671",
+  "key": "Fin wait 2",
+  "tr": "Fin wait 2",
+  "en": "Fin wait 2"
+ },
+ {
+  "id": "7054e2d4",
+  "key": "Close wait",
+  "tr": "Close wait",
+  "en": "Close wait"
+ },
+ {
+  "id": "663bdde4",
+  "key": "Closing",
+  "tr": "Closing",
+  "en": "Closing"
+ },
+ {
+  "id": "870f7df4",
+  "key": "Last ack",
+  "tr": "Last ack",
+  "en": "Last ack"
+ },
+ {
+  "id": "97a6f30d",
+  "key": "Time wait",
+  "tr": "Time wait",
+  "en": "Time wait"
+ },
+ {
+  "id": "3201cae5",
+  "key": "Closed",
+  "tr": "Closed",
+  "en": "Closed"
  }
 ]

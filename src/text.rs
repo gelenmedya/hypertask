@@ -20,6 +20,9 @@ pub fn tab_startup() -> &'static str {
 pub fn tab_services() -> &'static str {
     t!("Services")
 }
+pub fn tab_connections() -> &'static str {
+    t!("Connections")
+}
 
 pub fn not_built_yet(page: &str) -> String {
     fill(t!("The {page} page isn't built yet"), &[("page", page)])
@@ -206,6 +209,11 @@ pub fn processes_count(n: usize) -> String {
     fill(t!("Processes: {n}"), &[("n", &n.to_string())])
 }
 
+pub fn connections_count(n: usize) -> String {
+    let n = n.to_string();
+    fill(t!("{n} connections"), &[("n", &n)])
+}
+
 pub fn threads_count(value: &str) -> String {
     fill(t!("Threads: {n}"), &[("n", value)])
 }
@@ -322,8 +330,40 @@ pub fn col_status() -> &'static str {
 pub fn col_group() -> &'static str {
     t!("Group")
 }
+pub fn col_process() -> &'static str {
+    t!("Process")
+}
+pub fn col_protocol() -> &'static str {
+    t!("Protocol")
+}
+pub fn col_local() -> &'static str {
+    t!("Local address")
+}
+pub fn col_remote() -> &'static str {
+    t!("Remote address")
+}
+/// A TCP connection's state in words, as the Connections tab shows it.
+pub fn tcp_state_text(state: crate::win::connections::TcpState) -> &'static str {
+    use crate::win::connections::TcpState;
+    match state {
+        TcpState::Listen => t!("Listen"),
+        TcpState::SynSent => t!("Syn sent"),
+        TcpState::SynReceived => t!("Syn received"),
+        TcpState::Established => t!("Established"),
+        TcpState::FinWait1 => t!("Fin wait 1"),
+        TcpState::FinWait2 => t!("Fin wait 2"),
+        TcpState::CloseWait => t!("Close wait"),
+        TcpState::Closing => t!("Closing"),
+        TcpState::LastAck => t!("Last ack"),
+        TcpState::TimeWait => t!("Time wait"),
+        TcpState::Closed | TcpState::DeleteTcb => t!("Closed"),
+    }
+}
 pub fn search_services() -> &'static str {
     t!("Search by name, description or PID")
+}
+pub fn search_connections() -> &'static str {
+    t!("Search by port, address or process")
 }
 pub fn service_running() -> &'static str {
     t!("Running")

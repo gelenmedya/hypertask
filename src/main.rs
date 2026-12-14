@@ -8,6 +8,7 @@ mod args;
 mod blocking;
 mod chart;
 mod collector;
+mod connections;
 mod format;
 mod history;
 mod i18n;
