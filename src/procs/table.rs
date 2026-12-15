@@ -561,6 +561,11 @@ impl TableDelegate for ProcTable {
         let net_counted = self.snap.as_ref().is_some_and(|s| s.net_per_process);
         let disk_counted = self.snap.as_ref().is_some_and(|s| s.disk_per_process);
         let (text, muted) = (self.palette.text, self.palette.text_secondary);
+        let title = if def.sort == Some(SortKey::Io) && disk_counted {
+            text::col_disk()
+        } else {
+            (def.title)()
+        };
         div()
             .id(c.key())
             .size_full()
@@ -581,10 +586,10 @@ impl TableDelegate for ProcTable {
                         .justify_center()
                         .items_end()
                         .child(div().text_sm().font_weight(FontWeight::SEMIBOLD).text_color(text).child(total))
-                        .child(div().text_xs().text_color(muted).child(c.title())),
+                        .child(div().text_xs().text_color(muted).child(title)),
                 ),
                 // a one-line title sits in the middle of the header's height, as the two-line ones do
-                None => el.flex().items_center().child(c.title()),
+                None => el.flex().items_center().child(title),
             })
             .when(c.sort() == SortKey::Io, |el| {
                 let tip = if disk_counted {

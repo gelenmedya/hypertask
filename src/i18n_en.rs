@@ -29,6 +29,7 @@ pub const EN: &[(&str, &str)] = &[
     ("collected in {n} ms", "collected in {n} ms"),
     ("Name", "Name"),
     ("I/O", "I/O"),
+    ("Disk", "Disk"),
     ("Reads and writes per second through files, devices and pipes: not only the disk", "Reads and writes per second through files, devices and pipes: not only the disk"),
     ("Disk read and write bytes per second per process", "Disk read and write bytes per second per process"),
     ("Search by name or PID", "Search by name or PID"),

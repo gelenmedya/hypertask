@@ -257,16 +257,27 @@ impl Collector {
 
     fn collect(&mut self) -> Snapshot {
         let started = Instant::now();
-        let (raw, threads_map) = match sysproc::processes_and_threads(&mut self.buf) {
-            Ok(r) => r,
-            Err(e) => {
-                log::warn!("reading the process list failed: {e}");
-                (Vec::new(), HashMap::new())
+        let disk_active = self.disk && disketw::is_active();
+        let raw = if disk_active {
+            match sysproc::processes_and_threads(&mut self.buf) {
+                Ok((r, threads_map)) => {
+                    disketw::update_threads(threads_map);
+                    r
+                }
+                Err(e) => {
+                    log::warn!("reading the process list failed: {e}");
+                    Vec::new()
+                }
+            }
+        } else {
+            match sysproc::processes(&mut self.buf) {
+                Ok(r) => r,
+                Err(e) => {
+                    log::warn!("reading the process list failed: {e}");
+                    Vec::new()
+                }
             }
         };
-        if self.disk {
-            disketw::update_threads(threads_map);
-        }
         let system = sysproc::system_times();
         let (mem_total, mem_avail) = sysproc::memory().unwrap_or_default();
         let devices = self.counters.as_mut().map(|c| c.sample()).unwrap_or_default();
@@ -274,7 +285,7 @@ impl Collector {
         let windows = appinfo::window_pids();
         let net = self.net.then(netetw::take);
         log::debug!("{}", device_summary(&devices));
-        let disk = self.disk.then(disketw::take);
+        let disk = disk_active.then(disketw::take);
 
         // I/O counters are totals; turn the difference since the previous pass into a rate.
         let now = Instant::now();
@@ -410,7 +421,7 @@ impl Collector {
             threads,
             handles,
             net_per_process: self.net,
-            disk_per_process: self.disk,
+            disk_per_process: disk_active,
             cpu_total: share(busy),
             mem_used: mem_total.saturating_sub(mem_avail),
             mem_total,

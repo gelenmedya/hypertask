@@ -137,7 +137,6 @@ pub fn processes_and_threads(buf: &mut Vec<u64>) -> windows::core::Result<(Vec<R
     }
 }
 
-#[cfg(test)]
 pub fn processes(buf: &mut Vec<u64>) -> windows::core::Result<Vec<RawProc>> {
     processes_and_threads(buf).map(|(procs, _)| procs)
 }
