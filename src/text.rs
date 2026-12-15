@@ -309,7 +309,7 @@ pub fn leak_tooltip(kind: crate::snapshot::LeakKind) -> &'static str {
 }
 /// The I/O column's header tooltip when elevated ETW disk counters are active.
 pub fn col_disk_io_tooltip() -> &'static str {
-    t!("Disk read and write bytes per second per process")
+    t!("Disk read and write bytes per second per process (buffered writes flushed by the cache appear under System)")
 }
 pub fn col_gpu() -> &'static str {
     t!("GPU")
