@@ -345,6 +345,15 @@ impl TaskManager {
             self.relaunch_elevated(window, cx);
             return;
         }
+        if let TaskMgrReplacement::Other(other) = &self.ifeo {
+            window.push_notification(
+                Notification::warning(text::ifeo_failed(&format!(
+                    "already set to another program ({other})"
+                ))),
+                cx,
+            );
+            return;
+        }
         let enable = self.ifeo != TaskMgrReplacement::ThisApp;
         let job = crate::blocking::run("hypertask-ifeo-write", move || {
             let res = crate::win::shell::set_taskmgr_replacement(enable);

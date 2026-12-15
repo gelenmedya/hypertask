@@ -148,7 +148,15 @@ fn normalize_exe_path(s: &str) -> String {
         .to_string()
 }
 
-fn classify_debugger(raw: Option<&str>, current_exe: Option<&Path>) -> TaskMgrReplacement {
+fn file_name_lower(norm_path: &str) -> &str {
+    norm_path.rsplit(['\\', '/']).next().unwrap_or(norm_path)
+}
+
+fn classify_debugger_with(
+    raw: Option<&str>,
+    current_exe: Option<&Path>,
+    target_exists: impl Fn(&Path) -> bool,
+) -> TaskMgrReplacement {
     let Some(raw) = raw else {
         return TaskMgrReplacement::Off;
     };
@@ -162,24 +170,48 @@ fn classify_debugger(raw: Option<&str>, current_exe: Option<&Path>) -> TaskMgrRe
             return TaskMgrReplacement::ThisApp;
         }
     }
+    if file_name_lower(&norm) == "hypertask.exe" || !target_exists(Path::new(&norm)) {
+        return TaskMgrReplacement::ThisApp;
+    }
     TaskMgrReplacement::Other(raw.trim().to_string())
+}
+
+fn format_debugger_value(exe: &Path) -> Result<String, String> {
+    let s = exe.to_string_lossy();
+    if s.contains('"') {
+        return Err("executable path contains a quote".into());
+    }
+    Ok(format!("\"{s}\""))
 }
 
 /// Reads whether HyperTask is registered as the IFEO `Debugger` for `taskmgr.exe`.
 pub fn taskmgr_replacement() -> TaskMgrReplacement {
     let raw = crate::win::registry::hklm_string(IFEO_TASKMGR_KEY, "Debugger");
     let exe = std::env::current_exe().ok();
-    classify_debugger(raw.as_deref(), exe.as_deref())
+    classify_debugger_with(raw.as_deref(), exe.as_deref(), |p| p.exists())
 }
 
 /// Registers or unregisters HyperTask as the IFEO `Debugger` for `taskmgr.exe`. Needs administrator rights.
+/// Re-reads the current value before modifying it and refuses to overwrite or delete another program's entry.
 pub fn set_taskmgr_replacement(enable: bool) -> Result<(), String> {
+    let current = taskmgr_replacement();
     if enable {
+        if let TaskMgrReplacement::Other(other) = current {
+            return Err(format!("already set to another program ({other})"));
+        }
         let exe = std::env::current_exe().map_err(|e| e.to_string())?;
-        let quoted = format!("\"{}\"", exe.display());
+        let quoted = format_debugger_value(&exe)?;
         crate::win::registry::hklm_set_string(IFEO_TASKMGR_KEY, "Debugger", &quoted)
     } else {
-        crate::win::registry::hklm_delete_value(IFEO_TASKMGR_KEY, "Debugger")
+        match current {
+            TaskMgrReplacement::ThisApp => {
+                crate::win::registry::hklm_delete_value(IFEO_TASKMGR_KEY, "Debugger")
+            }
+            TaskMgrReplacement::Off => Ok(()),
+            TaskMgrReplacement::Other(other) => {
+                Err(format!("cannot remove another program's entry ({other})"))
+            }
+        }
     }
 }
 
@@ -198,7 +230,9 @@ fn system_taskmgr_path() -> PathBuf {
 /// and immediately detaching the debugger.
 pub fn open_windows_taskmgr() -> Result<(), String> {
     use windows::Win32::Foundation::ERROR_ELEVATION_REQUIRED;
-    use windows::Win32::System::Diagnostics::Debug::DebugActiveProcessStop;
+    use windows::Win32::System::Diagnostics::Debug::{
+        DebugActiveProcessStop, DebugSetProcessKillOnExit,
+    };
     use windows::Win32::System::Threading::{
         CreateProcessW, DEBUG_ONLY_THIS_PROCESS, PROCESS_INFORMATION, STARTUPINFOW,
     };
@@ -240,6 +274,7 @@ pub fn open_windows_taskmgr() -> Result<(), String> {
 
     // SAFETY: `pi.dwProcessId`, `pi.hThread`, and `pi.hProcess` were initialized by `CreateProcessW`.
     unsafe {
+        let _ = DebugSetProcessKillOnExit(false);
         let detach = DebugActiveProcessStop(pi.dwProcessId);
         let _ = CloseHandle(pi.hThread);
         let _ = CloseHandle(pi.hProcess);
@@ -267,24 +302,44 @@ mod tests {
     #[test]
     fn debugger_path_normalization_matches_current_exe() {
         let exe = Path::new(r"C:\Apps\hypertask.exe");
-        assert_eq!(classify_debugger(None, Some(exe)), TaskMgrReplacement::Off);
-        assert_eq!(classify_debugger(Some("   "), Some(exe)), TaskMgrReplacement::Off);
-        assert_eq!(classify_debugger(Some("\"\""), Some(exe)), TaskMgrReplacement::Off);
+        let exists = |_: &Path| true;
+        let missing = |_: &Path| false;
+        assert_eq!(classify_debugger_with(None, Some(exe), exists), TaskMgrReplacement::Off);
+        assert_eq!(classify_debugger_with(Some("   "), Some(exe), exists), TaskMgrReplacement::Off);
+        assert_eq!(classify_debugger_with(Some("\"\""), Some(exe), exists), TaskMgrReplacement::Off);
         assert_eq!(
-            classify_debugger(Some(r#""C:\Apps\hypertask.exe""#), Some(exe)),
+            classify_debugger_with(Some(r#""C:\Apps\hypertask.exe""#), Some(exe), exists),
             TaskMgrReplacement::ThisApp
         );
         assert_eq!(
-            classify_debugger(Some("c:/apps/hypertask.exe"), Some(exe)),
+            classify_debugger_with(Some("c:/apps/hypertask.exe"), Some(exe), exists),
             TaskMgrReplacement::ThisApp
         );
         assert_eq!(
-            classify_debugger(Some(r#"  "C:\Apps\hypertask.exe" --flag  "#), Some(exe)),
+            classify_debugger_with(Some(r#"  "C:\Apps\hypertask.exe" --flag  "#), Some(exe), exists),
+            TaskMgrReplacement::ThisApp
+        );
+        // Moved/updated hypertask.exe or dangling missing target counts as ours.
+        assert_eq!(
+            classify_debugger_with(Some(r#""D:\Old\hypertask.exe""#), Some(exe), exists),
             TaskMgrReplacement::ThisApp
         );
         assert_eq!(
-            classify_debugger(Some(r#""D:\Tools\procexp.exe""#), Some(exe)),
+            classify_debugger_with(Some(r#""C:\Gone\other.exe""#), Some(exe), missing),
+            TaskMgrReplacement::ThisApp
+        );
+        assert_eq!(
+            classify_debugger_with(Some(r#""D:\Tools\procexp.exe""#), Some(exe), exists),
             TaskMgrReplacement::Other(r#""D:\Tools\procexp.exe""#.to_string())
         );
+    }
+
+    #[test]
+    fn debugger_value_rejects_quotes_in_path() {
+        assert_eq!(
+            format_debugger_value(Path::new(r"C:\Apps\hypertask.exe")).as_deref(),
+            Ok(r#""C:\Apps\hypertask.exe""#)
+        );
+        assert!(format_debugger_value(Path::new(r#"C:\Apps\bad"name\hypertask.exe"#)).is_err());
     }
 }
