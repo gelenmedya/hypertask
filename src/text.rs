@@ -265,6 +265,9 @@ pub fn col_memory() -> &'static str {
 pub fn col_io() -> &'static str {
     t!("I/O")
 }
+pub fn col_disk() -> &'static str {
+    t!("Disk")
+}
 /// The I/O column's header tooltip: the counters Windows keeps per process are not disk-only.
 pub fn col_io_tooltip() -> &'static str {
     t!("Reads and writes per second through files, devices and pipes: not only the disk")

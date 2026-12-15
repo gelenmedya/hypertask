@@ -1,19 +1,22 @@
 //! Disk I/O per process, from an ETW session on Microsoft-Windows-Kernel-Disk.
 //! Read and write completion events (IDs 10 and 11) carry TransferSize and IssuingThreadId,
-//! which is mapped back to a process ID using the collector's thread table and an OpenThread fallback.
-//! Starting an ETW session needs administrator rights; unelevated runs fall back to NtQuerySystemInformation I/O counters.
+//! read by name through TDH and mapped back to a process ID using the collector's thread table
+//! and an OpenThread fallback.
+//! Starting an ETW session needs administrator rights; unelevated runs (or a failed trace open)
+//! fall back to NtQuerySystemInformation I/O counters.
 
 use std::collections::HashMap;
 use std::sync::Mutex;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::thread;
 
 use windows::Win32::Foundation::CloseHandle;
 use windows::Win32::System::Diagnostics::Etw::{
     CONTROLTRACE_HANDLE, CloseTrace, ControlTraceW, EVENT_CONTROL_CODE_ENABLE_PROVIDER,
-    EVENT_HEADER_FLAG_64_BIT_HEADER, EVENT_RECORD, EVENT_TRACE_CONTROL_STOP, EVENT_TRACE_LOGFILEW,
-    EVENT_TRACE_PROPERTIES, EVENT_TRACE_REAL_TIME_MODE, EnableTraceEx2, OpenTraceW,
-    PROCESS_TRACE_MODE_EVENT_RECORD, PROCESS_TRACE_MODE_REAL_TIME, ProcessTrace, StartTraceW,
-    TRACE_LEVEL_INFORMATION, WNODE_FLAG_TRACED_GUID,
+    EVENT_RECORD, EVENT_TRACE_CONTROL_STOP, EVENT_TRACE_LOGFILEW, EVENT_TRACE_PROPERTIES,
+    EVENT_TRACE_REAL_TIME_MODE, EnableTraceEx2, OpenTraceW, PROCESS_TRACE_MODE_EVENT_RECORD,
+    PROCESS_TRACE_MODE_REAL_TIME, PROPERTY_DATA_DESCRIPTOR, ProcessTrace, StartTraceW,
+    TRACE_LEVEL_INFORMATION, TdhGetProperty, WNODE_FLAG_TRACED_GUID,
 };
 use windows::Win32::System::Threading::{
     GetProcessIdOfThread, OpenThread, THREAD_QUERY_LIMITED_INFORMATION,
@@ -25,45 +28,29 @@ const SESSION: &str = "rustyfiles-hypertask-disk";
 /// Microsoft-Windows-Kernel-Disk.
 const PROVIDER: GUID = GUID::from_u128(0xc7bde69a_e1e0_4177_b6ef_283ad1525271);
 
+/// True while the real-time trace session is active and delivering events.
+static ACTIVE: AtomicBool = AtomicBool::new(false);
+
 /// Bytes read and written per PID since the last `take`.
 static TOTALS: Mutex<Option<HashMap<u32, u64>>> = Mutex::new(None);
 
-/// ThreadId -> ProcessId map refreshed on each collector tick.
+/// ThreadId -> ProcessId map refreshed on each collector tick while active.
 static THREAD_PIDS: Mutex<Option<HashMap<u32, u32>>> = Mutex::new(None);
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-struct DiskEvent {
-    transfer_size: u64,
-    issuing_tid: u32,
+/// Returns whether the disk ETW session is currently active.
+pub fn is_active() -> bool {
+    ACTIVE.load(Ordering::Relaxed)
 }
 
-/// Parses Microsoft-Windows-Kernel-Disk Read (10) and Write (11) completion events.
-///
-/// Layout:
-/// - `0..4`: DiskNumber (u32)
-/// - `4..8`: IrpFlags (u32)
-/// - `8..12`: TransferSize (u32)
-/// - `12..16`: ResponseTime (u32)
-/// - `16..24`: ByteOffset (u64)
-/// - `24..24+ptr`: FileObject (pointer)
-/// - `24+ptr..24+2*ptr`: Irp (pointer)
-/// - `24+2*ptr..32+2*ptr`: HighResResponseTime (u64)
-/// - `32+2*ptr..36+2*ptr`: IssuingThreadId (u32)
-fn parse(event_id: u16, is_64bit: bool, payload: &[u8]) -> Option<DiskEvent> {
-    if !matches!(event_id, 10 | 11) {
-        return None;
-    }
-    let ptr_size = if is_64bit { 8 } else { 4 };
-    let tid_off = 32 + 2 * ptr_size;
-    let transfer_size = u32::from_le_bytes(payload.get(8..12)?.try_into().ok()?) as u64;
-    if transfer_size == 0 {
-        return None;
-    }
-    let issuing_tid = u32::from_le_bytes(payload.get(tid_off..tid_off + 4)?.try_into().ok()?);
-    Some(DiskEvent {
-        transfer_size,
-        issuing_tid,
-    })
+fn tdh_u32(record: &EVENT_RECORD, name: &HSTRING) -> Option<u32> {
+    let desc = PROPERTY_DATA_DESCRIPTOR {
+        PropertyName: name.as_ptr() as u64,
+        ArrayIndex: u32::MAX,
+        Reserved: 0,
+    };
+    let mut buf = [0u8; 4];
+    let status = unsafe { TdhGetProperty(record, None, &[desc], &mut buf) };
+    (status == 0).then(|| u32::from_le_bytes(buf))
 }
 
 /// Replaces the cached ThreadId -> ProcessId table from the collector's process snapshot.
@@ -82,44 +69,58 @@ fn lookup_thread_pid(tid: u32) -> Option<u32> {
     (pid != 0).then_some(pid)
 }
 
-fn resolve_pid(issuing_tid: u32, header_pid: u32) -> Option<u32> {
-    if issuing_tid != 0 {
-        if let Some(&pid) = THREAD_PIDS
-            .lock()
-            .unwrap_or_else(|e| e.into_inner())
-            .as_ref()
-            .and_then(|m| m.get(&issuing_tid))
-        {
-            return Some(pid);
-        }
-        if let Some(pid) = lookup_thread_pid(issuing_tid) {
-            THREAD_PIDS
-                .lock()
-                .unwrap_or_else(|e| e.into_inner())
-                .get_or_insert_with(HashMap::new)
-                .insert(issuing_tid, pid);
-            return Some(pid);
-        }
+/// Resolves an issuing thread ID to its owning PID.
+/// Never falls back to `EventHeader.ProcessId`, because disk completion events often fire in
+/// DPC/kernel context where the header PID is unrelated to the process that issued the I/O.
+fn resolve_pid(issuing_tid: u32) -> Option<u32> {
+    if issuing_tid == 0 {
+        return None;
     }
-    (header_pid != u32::MAX).then_some(header_pid)
+    if let Some(&pid) = THREAD_PIDS
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .as_ref()
+        .and_then(|m| m.get(&issuing_tid))
+    {
+        return Some(pid);
+    }
+    let pid = lookup_thread_pid(issuing_tid)?;
+    THREAD_PIDS
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .get_or_insert_with(HashMap::new)
+        .insert(issuing_tid, pid);
+    Some(pid)
+}
+
+fn record_bytes(pid: u32, transfer_size: u64) {
+    if transfer_size == 0 {
+        return;
+    }
+    let mut totals = TOTALS.lock().unwrap_or_else(|e| e.into_inner());
+    let entry = totals.get_or_insert_with(HashMap::new).entry(pid).or_default();
+    *entry = entry.saturating_add(transfer_size);
 }
 
 unsafe extern "system" fn on_event(record: *mut EVENT_RECORD) {
     let Some(r) = (unsafe { record.as_ref() }) else { return };
-    if r.EventHeader.ProviderId != PROVIDER || r.UserData.is_null() {
+    if r.EventHeader.ProviderId != PROVIDER {
         return;
     }
-    let is_64bit = (r.EventHeader.Flags & EVENT_HEADER_FLAG_64_BIT_HEADER as u16) != 0;
-    let payload = unsafe { std::slice::from_raw_parts(r.UserData.cast::<u8>(), r.UserDataLength as usize) };
-    let Some(ev) = parse(r.EventHeader.EventDescriptor.Id, is_64bit, payload) else {
+    if !matches!(r.EventHeader.EventDescriptor.Id, 10 | 11) {
+        return;
+    }
+    let transfer_size = match tdh_u32(r, &HSTRING::from("TransferSize")) {
+        Some(n) if n > 0 => n as u64,
+        _ => return,
+    };
+    let Some(issuing_tid) = tdh_u32(r, &HSTRING::from("IssuingThreadId")) else {
         return;
     };
-    let Some(pid) = resolve_pid(ev.issuing_tid, r.EventHeader.ProcessId) else {
+    let Some(pid) = resolve_pid(issuing_tid) else {
         return;
     };
-    let mut totals = TOTALS.lock().unwrap_or_else(|e| e.into_inner());
-    let entry = totals.get_or_insert_with(HashMap::new).entry(pid).or_default();
-    *entry = entry.saturating_add(ev.transfer_size);
+    record_bytes(pid, transfer_size);
 }
 
 /// Disk bytes read and written per process since the previous call.
@@ -135,6 +136,9 @@ fn properties() -> Vec<u64> {
     p.Wnode.BufferSize = (buf.len() * 8) as u32;
     p.Wnode.Flags = WNODE_FLAG_TRACED_GUID;
     p.Wnode.ClientContext = 1; // QueryPerformanceCounter timestamps
+    p.BufferSize = 64; // 64 KB buffers: disk events are much more frequent than network ones
+    p.MinimumBuffers = 16;
+    p.MaximumBuffers = 64;
     p.LogFileMode = EVENT_TRACE_REAL_TIME_MODE;
     p.FlushTimer = 1; // deliver at least once a second, as the collector reads
     p.LoggerNameOffset = size_of::<EVENT_TRACE_PROPERTIES>() as u32;
@@ -143,14 +147,21 @@ fn properties() -> Vec<u64> {
 
 /// Stops the session by name, whoever started it (this run, or one that crashed).
 pub fn stop() {
+    ACTIVE.store(false, Ordering::Relaxed);
     let mut props = properties();
-    unsafe {
-        let _ = ControlTraceW(
+    let r = unsafe {
+        ControlTraceW(
             CONTROLTRACE_HANDLE::default(),
             &HSTRING::from(SESSION),
             props.as_mut_ptr().cast(),
             EVENT_TRACE_CONTROL_STOP,
-        );
+        )
+    };
+    if r.0 == 0 {
+        let p = unsafe { &*props.as_ptr().cast::<EVENT_TRACE_PROPERTIES>() };
+        if p.EventsLost > 0 {
+            log::warn!("disk trace lost {} events", p.EventsLost);
+        }
     }
     *TOTALS.lock().unwrap_or_else(|e| e.into_inner()) = None;
     *THREAD_PIDS.lock().unwrap_or_else(|e| e.into_inner()) = None;
@@ -181,31 +192,34 @@ pub fn start() -> Result<(), String> {
         stop();
         return Err(format!("EnableTrace: {}", windows::core::Error::from(r.to_hresult()).message()));
     }
-    thread::Builder::new()
-        .name("hypertask-disk".into())
-        .spawn(|| {
-            let mut name: Vec<u16> = SESSION.encode_utf16().chain(Some(0)).collect();
-            let mut log = EVENT_TRACE_LOGFILEW {
-                LoggerName: PWSTR(name.as_mut_ptr()),
-                ..Default::default()
-            };
-            log.Anonymous1.ProcessTraceMode = PROCESS_TRACE_MODE_REAL_TIME | PROCESS_TRACE_MODE_EVENT_RECORD;
-            log.Anonymous2.EventRecordCallback = Some(on_event);
-            let trace = unsafe { OpenTraceW(&mut log) };
-            if trace.Value == u64::MAX {
-                log::warn!("disk trace could not be opened");
-                return;
-            }
-            // returns when the session stops
-            let r = unsafe { ProcessTrace(&[trace], None, None) };
-            if r.0 != 0 {
-                log::warn!("disk trace ended: {r:?}");
-            }
-            unsafe {
-                let _ = CloseTrace(trace);
-            }
-        })
-        .map_err(|e| e.to_string())?;
+    ACTIVE.store(true, Ordering::Relaxed);
+    if let Err(e) = thread::Builder::new().name("hypertask-disk".into()).spawn(|| {
+        let mut name: Vec<u16> = SESSION.encode_utf16().chain(Some(0)).collect();
+        let mut log = EVENT_TRACE_LOGFILEW {
+            LoggerName: PWSTR(name.as_mut_ptr()),
+            ..Default::default()
+        };
+        log.Anonymous1.ProcessTraceMode = PROCESS_TRACE_MODE_REAL_TIME | PROCESS_TRACE_MODE_EVENT_RECORD;
+        log.Anonymous2.EventRecordCallback = Some(on_event);
+        let trace = unsafe { OpenTraceW(&mut log) };
+        if trace.Value == u64::MAX {
+            log::warn!("disk trace could not be opened; falling back to handle I/O counters");
+            stop();
+            return;
+        }
+        // returns when the session stops
+        let r = unsafe { ProcessTrace(&[trace], None, None) };
+        if r.0 != 0 {
+            log::warn!("disk trace ended: {r:?}");
+        }
+        unsafe {
+            let _ = CloseTrace(trace);
+        }
+        ACTIVE.store(false, Ordering::Relaxed);
+    }) {
+        stop();
+        return Err(e.to_string());
+    }
     Ok(())
 }
 
@@ -213,69 +227,22 @@ pub fn start() -> Result<(), String> {
 mod tests {
     use super::*;
 
-    fn payload_64(transfer_size: u32, issuing_tid: u32) -> Vec<u8> {
-        let mut p = vec![0u8; 52];
-        p[8..12].copy_from_slice(&transfer_size.to_le_bytes());
-        p[48..52].copy_from_slice(&issuing_tid.to_le_bytes());
-        p
-    }
-
-    fn payload_32(transfer_size: u32, issuing_tid: u32) -> Vec<u8> {
-        let mut p = vec![0u8; 44];
-        p[8..12].copy_from_slice(&transfer_size.to_le_bytes());
-        p[40..44].copy_from_slice(&issuing_tid.to_le_bytes());
-        p
-    }
-
-    #[test]
-    fn parses_64bit_read_and_write_events() {
-        assert_eq!(
-            parse(10, true, &payload_64(4096, 8120)),
-            Some(DiskEvent {
-                transfer_size: 4096,
-                issuing_tid: 8120,
-            })
-        );
-        assert_eq!(
-            parse(11, true, &payload_64(65536, 9001)),
-            Some(DiskEvent {
-                transfer_size: 65536,
-                issuing_tid: 9001,
-            })
-        );
-    }
-
-    #[test]
-    fn parses_32bit_read_and_write_events() {
-        assert_eq!(
-            parse(10, false, &payload_32(1024, 42)),
-            Some(DiskEvent {
-                transfer_size: 1024,
-                issuing_tid: 42,
-            })
-        );
-        assert_eq!(
-            parse(11, false, &payload_32(2048, 99)),
-            Some(DiskEvent {
-                transfer_size: 2048,
-                issuing_tid: 99,
-            })
-        );
-    }
-
-    #[test]
-    fn ignores_non_rw_zero_and_truncated_events() {
-        let p64 = payload_64(4096, 100);
-        assert_eq!(parse(12, true, &p64), None);
-        assert_eq!(parse(14, true, &p64), None);
-        assert_eq!(parse(10, true, &payload_64(0, 100)), None);
-        assert_eq!(parse(10, true, &p64[..51]), None);
-        let p32 = payload_32(4096, 100);
-        assert_eq!(parse(11, false, &p32[..43]), None);
-        assert_eq!(parse(10, false, &[]), None);
-    }
-
     static TEST_LOCK: Mutex<()> = Mutex::new(());
+
+    #[test]
+    fn resolve_pid_uses_thread_map_and_drops_unknown() {
+        let _guard = TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+        let mut map = HashMap::new();
+        map.insert(8120, 4242);
+        update_threads(map);
+
+        assert_eq!(resolve_pid(8120), Some(4242));
+        assert_eq!(resolve_pid(0), None);
+        // Unknown TID that does not exist in OS should be dropped (None), never attributed to another PID.
+        assert_eq!(resolve_pid(u32::MAX), None);
+
+        *THREAD_PIDS.lock().unwrap_or_else(|e| e.into_inner()) = None;
+    }
 
     #[test]
     fn unelevated_the_session_is_refused() {
@@ -284,6 +251,7 @@ mod tests {
             return;
         }
         assert!(start().is_err());
+        assert!(!is_active());
     }
 
     #[test]
@@ -291,19 +259,9 @@ mod tests {
         let _guard = TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
         let _ = take();
         let pid = 4242u32;
-        {
-            let mut totals = TOTALS.lock().unwrap_or_else(|e| e.into_inner());
-            totals.get_or_insert_with(HashMap::new).insert(pid, u64::MAX - 10);
-        }
-        let mut payload = payload_64(4096, 0);
-        let mut rec: EVENT_RECORD = unsafe { std::mem::zeroed() };
-        rec.EventHeader.ProviderId = PROVIDER;
-        rec.EventHeader.EventDescriptor.Id = 10;
-        rec.EventHeader.Flags = EVENT_HEADER_FLAG_64_BIT_HEADER as u16;
-        rec.EventHeader.ProcessId = pid;
-        rec.UserData = payload.as_mut_ptr().cast();
-        rec.UserDataLength = payload.len() as u16;
-        unsafe { on_event(&mut rec) };
+        record_bytes(pid, u64::MAX - 10);
+        record_bytes(pid, 4096);
+        record_bytes(pid, 0);
         let totals = take();
         assert_eq!(totals.get(&pid), Some(&u64::MAX));
         assert!(take().is_empty());

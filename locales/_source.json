@@ -168,6 +168,12 @@
   "en": "I/O"
  },
  {
+  "id": "aeba40c4",
+  "key": "Disk",
+  "tr": "Disk",
+  "en": "Disk"
+ },
+ {
   "id": "b8ba4df4",
   "key": "Reads and writes per second through files, devices and pipes: not only the disk",
   "tr": "Reads and writes per second through files, devices and pipes: not only the disk",
