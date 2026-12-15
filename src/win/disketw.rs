@@ -1,22 +1,32 @@
 //! Disk I/O per process, from an ETW session on Microsoft-Windows-Kernel-Disk.
-//! Read and write completion events (IDs 10 and 11) carry TransferSize and IssuingThreadId,
-//! read by name through TDH and mapped back to a process ID using the collector's thread table
-//! and an OpenThread fallback.
+//! Read and write completion events (IDs 10 and 11) carry TransferSize and IssuingThreadId.
+//! Their byte offsets are resolved once per (event id, version, pointer width) via
+//! `TdhGetEventInformation`, cached on the callback thread, and read directly from the payload.
+//! `IssuingThreadId` is mapped back to a process ID using the collector's thread table and an
+//! `OpenThread` fallback. Buffered writes flushed by the cache manager's lazy writer belong to
+//! System (PID 4), which is how this provider attributes them.
 //! Starting an ETW session needs administrator rights; unelevated runs (or a failed trace open)
 //! fall back to NtQuerySystemInformation I/O counters.
 
+use std::cell::RefCell;
 use std::collections::HashMap;
 use std::sync::Mutex;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::thread;
 
-use windows::Win32::Foundation::CloseHandle;
+use windows::Win32::Foundation::{CloseHandle, ERROR_INSUFFICIENT_BUFFER};
 use windows::Win32::System::Diagnostics::Etw::{
     CONTROLTRACE_HANDLE, CloseTrace, ControlTraceW, EVENT_CONTROL_CODE_ENABLE_PROVIDER,
-    EVENT_RECORD, EVENT_TRACE_CONTROL_STOP, EVENT_TRACE_LOGFILEW, EVENT_TRACE_PROPERTIES,
-    EVENT_TRACE_REAL_TIME_MODE, EnableTraceEx2, OpenTraceW, PROCESS_TRACE_MODE_EVENT_RECORD,
-    PROCESS_TRACE_MODE_REAL_TIME, PROPERTY_DATA_DESCRIPTOR, ProcessTrace, StartTraceW,
-    TRACE_LEVEL_INFORMATION, TdhGetProperty, WNODE_FLAG_TRACED_GUID,
+    EVENT_HEADER_FLAG_64_BIT_HEADER, EVENT_RECORD, EVENT_TRACE_CONTROL_STOP, EVENT_TRACE_LOGFILEW,
+    EVENT_TRACE_PROPERTIES, EVENT_TRACE_REAL_TIME_MODE, EnableTraceEx2, OpenTraceW,
+    PROCESS_TRACE_MODE_EVENT_RECORD, PROCESS_TRACE_MODE_REAL_TIME, ProcessTrace,
+    PropertyParamCount, PropertyParamLength, PropertyStruct, StartTraceW, TDH_INTYPE_BOOLEAN,
+    TDH_INTYPE_DOUBLE, TDH_INTYPE_FILETIME, TDH_INTYPE_FLOAT, TDH_INTYPE_GUID,
+    TDH_INTYPE_HEXINT32, TDH_INTYPE_HEXINT64, TDH_INTYPE_INT8, TDH_INTYPE_INT16,
+    TDH_INTYPE_INT32, TDH_INTYPE_INT64, TDH_INTYPE_POINTER, TDH_INTYPE_SIZET,
+    TDH_INTYPE_SYSTEMTIME, TDH_INTYPE_UINT8, TDH_INTYPE_UINT16, TDH_INTYPE_UINT32,
+    TDH_INTYPE_UINT64, TRACE_EVENT_INFO, TRACE_LEVEL_INFORMATION, TdhGetEventInformation,
+    WNODE_FLAG_TRACED_GUID,
 };
 use windows::Win32::System::Threading::{
     GetProcessIdOfThread, OpenThread, THREAD_QUERY_LIMITED_INFORMATION,
@@ -37,20 +47,167 @@ static TOTALS: Mutex<Option<HashMap<u32, u64>>> = Mutex::new(None);
 /// ThreadId -> ProcessId map refreshed on each collector tick while active.
 static THREAD_PIDS: Mutex<Option<HashMap<u32, u32>>> = Mutex::new(None);
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+struct DiskOffsets {
+    transfer_size: usize,
+    issuing_tid: usize,
+}
+
+thread_local! {
+    /// Cached payload offsets keyed by (event_id, version, is_64bit) on the single ProcessTrace thread.
+    static OFFSET_CACHE: RefCell<HashMap<(u16, u8, bool), Option<DiskOffsets>>> =
+        RefCell::new(HashMap::new());
+}
+
 /// Returns whether the disk ETW session is currently active.
 pub fn is_active() -> bool {
     ACTIVE.load(Ordering::Relaxed)
 }
 
-fn tdh_u32(record: &EVENT_RECORD, name: &HSTRING) -> Option<u32> {
-    let desc = PROPERTY_DATA_DESCRIPTOR {
-        PropertyName: name.as_ptr() as u64,
-        ArrayIndex: u32::MAX,
-        Reserved: 0,
+fn fixed_in_type_size(in_type: u16, is_64bit: bool) -> Option<usize> {
+    let ptr_size = if is_64bit { 8 } else { 4 };
+    match in_type as i32 {
+        x if x == TDH_INTYPE_INT8.0 || x == TDH_INTYPE_UINT8.0 => Some(1),
+        x if x == TDH_INTYPE_INT16.0 || x == TDH_INTYPE_UINT16.0 => Some(2),
+        x if x == TDH_INTYPE_INT32.0
+            || x == TDH_INTYPE_UINT32.0
+            || x == TDH_INTYPE_FLOAT.0
+            || x == TDH_INTYPE_BOOLEAN.0
+            || x == TDH_INTYPE_HEXINT32.0 =>
+        {
+            Some(4)
+        }
+        x if x == TDH_INTYPE_INT64.0
+            || x == TDH_INTYPE_UINT64.0
+            || x == TDH_INTYPE_DOUBLE.0
+            || x == TDH_INTYPE_FILETIME.0
+            || x == TDH_INTYPE_HEXINT64.0 =>
+        {
+            Some(8)
+        }
+        x if x == TDH_INTYPE_GUID.0 || x == TDH_INTYPE_SYSTEMTIME.0 => Some(16),
+        x if x == TDH_INTYPE_POINTER.0 || x == TDH_INTYPE_SIZET.0 => Some(ptr_size),
+        _ => None,
+    }
+}
+
+/// Reads a NUL-terminated UTF-16 string at `byte_offset` inside `buf`.
+fn wide_name_at(buf: &[u8], byte_offset: usize) -> Option<String> {
+    if byte_offset >= buf.len() || !byte_offset.is_multiple_of(2) {
+        return None;
+    }
+    let slice = &buf[byte_offset..];
+    let mut units = Vec::new();
+    for &chunk in slice.as_chunks::<2>().0 {
+        let u = u16::from_le_bytes(chunk);
+        if u == 0 {
+            return Some(String::from_utf16_lossy(&units));
+        }
+        units.push(u);
+    }
+    None
+}
+
+/// Resolves the byte offsets of `TransferSize` and `IssuingThreadId` from the provider's TDH schema.
+fn resolve_offsets_tdh(record: &EVENT_RECORD, is_64bit: bool) -> Option<DiskOffsets> {
+    let mut size = 0u32;
+    let status = unsafe { TdhGetEventInformation(record, None, None, &mut size) };
+    if status != ERROR_INSUFFICIENT_BUFFER.0 || size < size_of::<TRACE_EVENT_INFO>() as u32 {
+        return None;
+    }
+    let mut aligned = vec![0u64; (size as usize).div_ceil(8)];
+    let status = unsafe {
+        TdhGetEventInformation(
+            record,
+            None,
+            Some(aligned.as_mut_ptr().cast::<TRACE_EVENT_INFO>()),
+            &mut size,
+        )
     };
-    let mut buf = [0u8; 4];
-    let status = unsafe { TdhGetProperty(record, None, &[desc], &mut buf) };
-    (status == 0).then(|| u32::from_le_bytes(buf))
+    if status != 0 {
+        return None;
+    }
+    let bytes = unsafe {
+        std::slice::from_raw_parts(aligned.as_ptr().cast::<u8>(), (size as usize).min(aligned.len() * 8))
+    };
+    let info = unsafe { &*aligned.as_ptr().cast::<TRACE_EVENT_INFO>() };
+    let count = info.TopLevelPropertyCount as usize;
+    let props = unsafe {
+        std::slice::from_raw_parts(info.EventPropertyInfoArray.as_ptr(), count)
+    };
+
+    let mut offset = 0usize;
+    let mut transfer_size = None;
+    let mut issuing_tid = None;
+
+    for prop in props {
+        let flags = prop.Flags.0;
+        if (flags & (PropertyStruct.0 | PropertyParamLength.0 | PropertyParamCount.0)) != 0 {
+            // Stop walking if we hit a variable-length or nested-struct field before finding both.
+            break;
+        }
+        let prop_count = unsafe { prop.Anonymous2.count } as usize;
+        if prop_count != 1 {
+            break;
+        }
+        let raw_len = unsafe { prop.Anonymous3.length } as usize;
+        let in_type = unsafe { prop.Anonymous1.nonStructType.InType };
+        let field_size = if raw_len > 0 {
+            raw_len
+        } else {
+            fixed_in_type_size(in_type, is_64bit)?
+        };
+        if let Some(name) = wide_name_at(bytes, prop.NameOffset as usize) {
+            if name == "TransferSize" && field_size == 4 {
+                transfer_size = Some(offset);
+            } else if name == "IssuingThreadId" && field_size == 4 {
+                issuing_tid = Some(offset);
+            }
+        }
+        offset = offset.checked_add(field_size)?;
+        if let (Some(ts), Some(tid)) = (transfer_size, issuing_tid) {
+            return Some(DiskOffsets {
+                transfer_size: ts,
+                issuing_tid: tid,
+            });
+        }
+    }
+    None
+}
+
+fn cached_offsets(record: &EVENT_RECORD, is_64bit: bool) -> Option<DiskOffsets> {
+    let key = (
+        record.EventHeader.EventDescriptor.Id,
+        record.EventHeader.EventDescriptor.Version,
+        is_64bit,
+    );
+    OFFSET_CACHE.with(|cache| {
+        if let Some(&cached) = cache.borrow().get(&key) {
+            return cached;
+        }
+        let resolved = resolve_offsets_tdh(record, is_64bit);
+        cache.borrow_mut().insert(key, resolved);
+        resolved
+    })
+}
+
+fn read_fields(offsets: DiskOffsets, payload: &[u8]) -> Option<(u64, u32)> {
+    let transfer_size = u32::from_le_bytes(
+        payload
+            .get(offsets.transfer_size..offsets.transfer_size + 4)?
+            .try_into()
+            .ok()?,
+    ) as u64;
+    if transfer_size == 0 {
+        return None;
+    }
+    let issuing_tid = u32::from_le_bytes(
+        payload
+            .get(offsets.issuing_tid..offsets.issuing_tid + 4)?
+            .try_into()
+            .ok()?,
+    );
+    Some((transfer_size, issuing_tid))
 }
 
 /// Replaces the cached ThreadId -> ProcessId table from the collector's process snapshot.
@@ -104,17 +261,18 @@ fn record_bytes(pid: u32, transfer_size: u64) {
 
 unsafe extern "system" fn on_event(record: *mut EVENT_RECORD) {
     let Some(r) = (unsafe { record.as_ref() }) else { return };
-    if r.EventHeader.ProviderId != PROVIDER {
+    if r.EventHeader.ProviderId != PROVIDER || r.UserData.is_null() {
         return;
     }
     if !matches!(r.EventHeader.EventDescriptor.Id, 10 | 11) {
         return;
     }
-    let transfer_size = match tdh_u32(r, &HSTRING::from("TransferSize")) {
-        Some(n) if n > 0 => n as u64,
-        _ => return,
+    let is_64bit = (r.EventHeader.Flags & EVENT_HEADER_FLAG_64_BIT_HEADER as u16) != 0;
+    let Some(offsets) = cached_offsets(r, is_64bit) else {
+        return;
     };
-    let Some(issuing_tid) = tdh_u32(r, &HSTRING::from("IssuingThreadId")) else {
+    let payload = unsafe { std::slice::from_raw_parts(r.UserData.cast::<u8>(), r.UserDataLength as usize) };
+    let Some((transfer_size, issuing_tid)) = read_fields(offsets, payload) else {
         return;
     };
     let Some(pid) = resolve_pid(issuing_tid) else {
@@ -228,6 +386,21 @@ mod tests {
     use super::*;
 
     static TEST_LOCK: Mutex<()> = Mutex::new(());
+
+    #[test]
+    fn reads_fields_at_resolved_offsets() {
+        let offsets = DiskOffsets {
+            transfer_size: 8,
+            issuing_tid: 52,
+        };
+        let mut payload = vec![0u8; 56];
+        payload[8..12].copy_from_slice(&4096u32.to_le_bytes());
+        payload[52..56].copy_from_slice(&8120u32.to_le_bytes());
+        assert_eq!(read_fields(offsets, &payload), Some((4096, 8120)));
+        assert_eq!(read_fields(offsets, &payload[..55]), None);
+        payload[8..12].copy_from_slice(&0u32.to_le_bytes());
+        assert_eq!(read_fields(offsets, &payload), None);
+    }
 
     #[test]
     fn resolve_pid_uses_thread_map_and_drops_unknown() {
