@@ -140,12 +140,6 @@ impl Collector {
                     }
                 }
             }
-=======
-            disk: elevated
-                && disketw::start()
-                    .map_err(|e| log::warn!("per-process disk I/O: {e}"))
-                    .is_ok(),
->>>>>>> 5f0bef1 (feat(win): track per-process disk I/O via Microsoft-Windows-Kernel-Disk ETW)
         }
     }
 
