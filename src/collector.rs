@@ -12,7 +12,7 @@ use std::collections::HashMap;
 use std::path::PathBuf;
 
 use crate::snapshot::{ProcInfo, ProcKey, Snapshot};
-use crate::win::{appinfo, netetw, pdh, sysproc};
+use crate::win::{appinfo, disketw, netetw, pdh, sysproc};
 
 pub const INTERVAL: Duration = Duration::from_secs(1);
 
@@ -70,10 +70,13 @@ struct Collector {
     rules_rx: crate::rules::RulesRx,
     /// Leak hints over the passes this collector has seen.
     leaks: crate::leaks::LeakWatch,
+    /// The per-process disk I/O trace runs: only as administrator.
+    disk: bool,
 }
 
 impl Collector {
     fn new(rules_rx: crate::rules::RulesRx) -> Self {
+        let elevated = crate::win::shell::is_elevated();
         Self {
             prev: HashMap::new(),
             paths: HashMap::new(),
@@ -83,13 +86,17 @@ impl Collector {
             last_refresh: None,
             buf: Vec::new(),
             counters: pdh::Counters::open(),
-            net: crate::win::shell::is_elevated()
+            net: elevated
                 && netetw::start()
                     .map_err(|e| log::warn!("per-process network traffic: {e}"))
                     .is_ok(),
             rules: crate::rules::RuleBook::new(crate::rules::saved().unwrap_or_else(crate::rules::loaded)),
             rules_rx,
             leaks: crate::leaks::LeakWatch::new(),
+            disk: elevated
+                && disketw::start()
+                    .map_err(|e| log::warn!("per-process disk I/O: {e}"))
+                    .is_ok(),
         }
     }
 
@@ -138,11 +145,25 @@ impl Collector {
 
     fn collect(&mut self) -> Snapshot {
         let started = Instant::now();
-        let raw = match sysproc::processes(&mut self.buf) {
-            Ok(r) => r,
-            Err(e) => {
-                log::warn!("reading the process list failed: {e}");
-                Vec::new()
+        let disk_active = self.disk && disketw::is_active();
+        let raw = if disk_active {
+            match sysproc::processes_and_threads(&mut self.buf) {
+                Ok((r, threads_map)) => {
+                    disketw::update_threads(threads_map);
+                    r
+                }
+                Err(e) => {
+                    log::warn!("reading the process list failed: {e}");
+                    Vec::new()
+                }
+            }
+        } else {
+            match sysproc::processes(&mut self.buf) {
+                Ok(r) => r,
+                Err(e) => {
+                    log::warn!("reading the process list failed: {e}");
+                    Vec::new()
+                }
             }
         };
         let system = sysproc::system_times();
@@ -151,6 +172,7 @@ impl Collector {
         let commit = sysproc::commit_and_cache();
         let windows = appinfo::window_pids();
         let net = self.net.then(netetw::take);
+        let disk = disk_active.then(disketw::take);
 
         // I/O counters are totals; turn the difference since the previous pass into a rate.
         let now = Instant::now();
@@ -248,6 +270,10 @@ impl Collector {
                 },
                 // Set from the whole pass below, once every process is known.
                 leak: None,
+                disk_bps: disk.as_ref().map(|m| match (m.get(&r.pid), secs) {
+                    (Some(&bytes), Some(s)) => (bytes as f64 / s) as u64,
+                    _ => 0,
+                }),
             });
         }
         self.paths.retain(|k, _| prev.contains_key(k));
@@ -269,6 +295,7 @@ impl Collector {
             procs,
             threads,
             net_per_process: self.net,
+            disk_per_process: disk_active,
             cpu_total: share(busy),
             mem_used: mem_total.saturating_sub(mem_avail),
             mem_total,
