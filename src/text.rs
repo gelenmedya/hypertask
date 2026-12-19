@@ -1211,3 +1211,161 @@ pub fn freeze_all() -> &'static str {
 pub fn freeze_all_tip() -> &'static str {
     t!("The numbers and the rows stand still until you press it again")
 }
+
+// Power panel
+pub fn card_power() -> &'static str {
+    t!("Power")
+}
+pub fn power_disks() -> &'static str {
+    t!("Disks")
+}
+pub fn power_other() -> &'static str {
+    t!("Board and the rest")
+}
+pub fn unit_w() -> &'static str {
+    t!("W")
+}
+pub fn unit_wh() -> &'static str {
+    t!("Wh")
+}
+pub fn unit_kwh() -> &'static str {
+    t!("kWh")
+}
+pub fn power_now() -> &'static str {
+    t!("Now")
+}
+pub fn power_last_hour() -> &'static str {
+    t!("Last hour")
+}
+pub fn power_last_day() -> &'static str {
+    t!("Last 24 hours")
+}
+pub fn power_energy() -> &'static str {
+    t!("Energy")
+}
+pub fn power_mean_sigma() -> &'static str {
+    t!("mean ± σ")
+}
+pub fn power_min_max(min: &str, max: &str) -> String {
+    fill(t!("min {min} · max {max}"), &[("min", min), ("max", max)])
+}
+pub fn power_measured() -> &'static str {
+    t!("measured")
+}
+pub fn power_estimated() -> &'static str {
+    t!("estimate")
+}
+pub fn power_included() -> &'static str {
+    t!("included")
+}
+pub fn power_split(measured: &str, estimated: &str) -> String {
+    fill(t!("{measured} measured + {estimated} estimated"), &[("measured", measured), ("estimated", estimated)])
+}
+pub fn power_components() -> &'static str {
+    t!("Components")
+}
+pub fn power_wall() -> &'static str {
+    t!("From the wall (estimate)")
+}
+pub fn power_recorded(recorded: &str, span: &str) -> String {
+    fill(t!("recorded {recorded} of {span}"), &[("recorded", recorded), ("span", span)])
+}
+pub fn power_nothing_recorded() -> &'static str {
+    t!("nothing recorded yet")
+}
+pub fn hours_minutes(h: u64, m: u64) -> String {
+    fill(t!("{h} h {m} min"), &[("h", &h.to_string()), ("m", &m.to_string())])
+}
+pub fn hours_only(h: u64) -> String {
+    fill(t!("{h} h"), &[("h", &h.to_string())])
+}
+pub fn minutes_only(m: u64) -> String {
+    fill(t!("{m} min"), &[("m", &m.to_string())])
+}
+pub fn power_share() -> &'static str {
+    t!("Share")
+}
+pub fn memory_modules(n: u32, kind: &str) -> String {
+    fill(t!("Memory: {n} × {kind}"), &[("n", &n.to_string()), ("kind", kind)])
+}
+pub fn power_board() -> &'static str {
+    t!("Motherboard and chipset")
+}
+pub fn power_board_laptop() -> &'static str {
+    t!("Board, fan and wireless")
+}
+pub fn power_fans() -> &'static str {
+    t!("Fans and pump")
+}
+pub fn power_network() -> &'static str {
+    t!("Network adapters")
+}
+pub fn power_vrm() -> &'static str {
+    t!("CPU voltage regulator losses")
+}
+pub fn power_usb(n: u32) -> String {
+    fill(t!("USB devices ({n})"), &[("n", &n.to_string())])
+}
+pub fn how_rapl() -> &'static str {
+    t!("Measured by the processor's own energy counter (RAPL package, Windows' Energy Meter counters)")
+}
+pub fn how_nvml() -> &'static str {
+    t!("Measured by the NVIDIA driver (NVML): the whole card")
+}
+pub fn how_dram() -> &'static str {
+    t!("Measured by the processor's memory energy counter (RAPL DRAM)")
+}
+pub fn how_cpu_estimate(tdp: f32) -> String {
+    fill(
+        t!("Estimate: no energy counter here. From the processor's class ({tdp} W), its load and its speed; about ±30 %, more at full boost"),
+        &[("tdp", &format!("{tdp:.0}"))],
+    )
+}
+pub fn how_gpu_estimate() -> &'static str {
+    t!("Estimate: no meter for this card. From its memory size (its class) and its load; about ±50 %")
+}
+pub fn how_integrated() -> &'static str {
+    t!("Integrated graphics: its power is part of the processor's figure, so it is not added again")
+}
+pub fn how_memory(idle: f32, busy: f32) -> String {
+    fill(
+        t!("Estimate: {idle}–{busy} W a module for this memory type, by the processor's load (no memory activity counter); about ±50 %"),
+        &[("idle", &crate::format::decimal(format!("{idle:.1}"))), ("busy", &crate::format::decimal(format!("{busy:.1}")))],
+    )
+}
+pub fn how_drive(idle: f32, busy: f32) -> String {
+    fill(
+        t!("Estimate: {idle} W idle to {busy} W busy for this kind of drive, by its active time; about ±50 %"),
+        &[("idle", &crate::format::decimal(format!("{idle:.1}"))), ("busy", &crate::format::decimal(format!("{busy:.1}")))],
+    )
+}
+pub fn how_virtual() -> &'static str {
+    t!("A virtual disk: a file on another drive, with no power of its own")
+}
+pub fn how_fixed(w: f32) -> String {
+    fill(t!("Estimate: a fixed {w} W; HyperTask has no way to measure it"), &[("w", &format!("{w:.0}"))])
+}
+pub fn how_vrm() -> &'static str {
+    t!("Estimate: 10 % of the processor's power, lost in its voltage regulators before the processor counts it")
+}
+pub fn how_usb(declared: f32, asleep: u32) -> String {
+    fill(
+        t!("Estimate: a quarter of the {declared} W the awake devices declare as their most; the declared maximum is an upper bound. Sleeping devices not asked: {asleep}"),
+        &[("declared", &crate::format::decimal(format!("{declared:.1}"))), ("asleep", &asleep.to_string())],
+    )
+}
+pub fn power_usb_upto(w: &str) -> String {
+    fill(t!("USB devices: up to {w}"), &[("w", w)])
+}
+pub fn how_wall(eff: &str) -> String {
+    fill(
+        t!("The components' sum through an assumed power supply efficiency (80 PLUS Gold-like curve, {eff} at this load). Monitors and anything on its own plug are not included. Not checked against a wattmeter."),
+        &[("eff", eff)],
+    )
+}
+pub fn how_sigma() -> &'static str {
+    t!("σ is the standard deviation of the one-second samples (time-weighted) over the recorded time. Energy counts only the recorded time: HyperTask records while its window is open.")
+}
+pub fn how_total() -> &'static str {
+    t!("No PC has one sensor for its whole power: the total adds what is measured and what is estimated, each line marked")
+}

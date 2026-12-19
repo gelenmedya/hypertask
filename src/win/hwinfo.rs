@@ -110,6 +110,8 @@ pub struct Memory {
     pub slots_used: Option<u32>,
     pub slots_total: Option<u32>,
     pub form_factor: Option<&'static str>,
+    /// "DDR4", "DDR5", "LPDDR5"…: what the power estimate of the modules goes by.
+    pub kind: Option<&'static str>,
 }
 
 #[derive(Clone, Debug, Default, PartialEq)]
@@ -275,6 +277,7 @@ fn memory() -> Memory {
         m.slots_used = Some(table.used);
         m.slots_total = table.total.or(Some(table.devices)).filter(|&t| t > 0);
         m.form_factor = table.form_factor;
+        m.kind = table.kind;
     }
     m
 }
@@ -286,6 +289,7 @@ struct MemoryTable {
     total: Option<u32>,
     speed: Option<u32>,
     form_factor: Option<&'static str>,
+    kind: Option<&'static str>,
 }
 
 /// SMBIOS type 16 (the memory array: how many slots) and type 17 (each slot: what is in it). Every read is
@@ -316,6 +320,18 @@ fn parse_memory_devices(data: &[u8]) -> MemoryTable {
                         Some(0x09) => Some("DIMM"),
                         Some(0x0D) => Some("SODIMM"),
                         Some(0x0B) => Some("Row of chips"),
+                        _ => None,
+                    });
+                    // the memory type (SMBIOS 3.x numbering), for the power estimate
+                    t.kind = t.kind.or(match s.get(0x12) {
+                        Some(0x18) => Some("DDR3"),
+                        Some(0x1A) => Some("DDR4"),
+                        Some(0x1B) => Some("LPDDR"),
+                        Some(0x1C) => Some("LPDDR2"),
+                        Some(0x1D) => Some("LPDDR3"),
+                        Some(0x1E) => Some("LPDDR4"),
+                        Some(0x22) => Some("DDR5"),
+                        Some(0x23) => Some("LPDDR5"),
                         _ => None,
                     });
                     // the configured speed (what the modules run at), else their rated one
@@ -662,7 +678,7 @@ const SERVICE_KEY: windows::Win32::Foundation::DEVPROPKEY = windows::Win32::Foun
 /// lookup walks, one member at a time, so the caller can match on the device number itself.
 pub(super) struct DiskInterface {
     pub(super) path: String,
-    instance: u32,
+    pub(super) instance: u32,
 }
 
 /// Every disk device interface present, in enumeration order. Each member's detail buffer is sized from
@@ -1014,6 +1030,7 @@ mod tests {
             s[1] = 0x22;
             s[0x0C..0x0E].copy_from_slice(&size.to_le_bytes());
             s[0x0E] = 0x0D;
+            s[0x12] = 0x22;
             s[0x15..0x17].copy_from_slice(&3600u16.to_le_bytes());
             s[0x20..0x22].copy_from_slice(&3200u16.to_le_bytes());
             s
@@ -1032,6 +1049,7 @@ mod tests {
                 total: Some(4),
                 speed: Some(3200),
                 form_factor: Some("SODIMM"),
+                kind: Some("DDR5"),
             }
         );
         assert_eq!(parse_memory_devices(&[17, 200, 0]), MemoryTable::default());

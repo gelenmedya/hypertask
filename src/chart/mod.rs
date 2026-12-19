@@ -4,3 +4,4 @@
 pub mod flow;
 pub mod monotone;
 pub mod sparkline;
+pub mod stacked;

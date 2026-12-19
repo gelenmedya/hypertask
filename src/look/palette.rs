@@ -176,6 +176,8 @@ pub struct MetricColors {
     pub disk: Hsla,
     pub network: Hsla,
     pub gpu: Hsla,
+    /// The Power panel's total.
+    pub power: Hsla,
     pub warm: Hsla,
     pub hot: Hsla,
 }
@@ -188,6 +190,7 @@ pub fn metric_colors(dark: bool) -> MetricColors {
             disk: hex(0x3ccf91),
             network: hex(0xffb454),
             gpu: hex(0xff6b9a),
+            power: hex(0xf2c94c),
             warm: hex(0xffb454),
             hot: hex(0xff6b6b),
         }
@@ -198,6 +201,7 @@ pub fn metric_colors(dark: bool) -> MetricColors {
             disk: hex(0x1f9d63),
             network: hex(0xe07a10),
             gpu: hex(0xd6336c),
+            power: hex(0xa87b00),
             warm: hex(0xd9480f),
             hot: hex(0xe03131),
         }

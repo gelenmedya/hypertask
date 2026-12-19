@@ -125,6 +125,8 @@ pub enum Device {
     Disk(u32),
     Network,
     Gpu,
+    /// The whole machine's power (`crate::power`): a panel of the Performance page, not a device of its own.
+    Power,
 }
 
 impl Device {
@@ -135,6 +137,7 @@ impl Device {
             Device::Memory => 1,
             Device::Network => 2,
             Device::Gpu => 3,
+            Device::Power => 4,
             Device::Disk(n) => 100 + n as usize,
         }
     }
@@ -156,6 +159,7 @@ pub fn device_label(device: Device, snap: Option<&Snapshot>) -> String {
         Device::Memory => text::card_memory().into(),
         Device::Network => text::card_network().into(),
         Device::Gpu => text::card_gpu().into(),
+        Device::Power => text::card_power().into(),
         Device::Disk(n) => {
             let letters = snap
                 .and_then(|s| s.devices.disks.iter().find(|d| d.number == n))
@@ -173,6 +177,7 @@ pub fn device_color(device: Device, m: &crate::look::palette::MetricColors) -> H
         Device::Disk(_) => m.disk,
         Device::Network => m.network,
         Device::Gpu => m.gpu,
+        Device::Power => m.power,
     }
 }
 
@@ -231,6 +236,8 @@ pub struct TaskManager {
     expanded: Option<Device>,
     /// The opened panel's hour, built with the readings once per sample.
     hour: Option<perf::Hour>,
+    /// The Power panel: the breakdown now, its history and its charts.
+    power: crate::power::view::PowerPanel,
     perf_focus: FocusHandle,
     /// The pages ignore new snapshots, so the numbers stand still while the user reads them. The histories keep
     /// being fed: the charts and the stored history have no hole when it ends.
@@ -365,11 +372,32 @@ impl TaskManager {
         })
         .detach();
 
+        // the power history of earlier runs: read in the background, merged with what this run records meanwhile
+        if let Some(path) = crate::power::log::path() {
+            let minute = (unix_now() / 60) as u32;
+            let job = crate::blocking::run("hypertask-power-load", move || crate::power::log::load(&path, minute));
+            cx.spawn(async move |this, cx| {
+                if let Some(minutes) = job.await {
+                    let _ = this.update(cx, |this, cx| {
+                        log::debug!("power history: {} minutes read", minutes.len());
+                        let ready = this.power.loaded(minutes, unix_now());
+                        this.write_power(ready);
+                        cx.notify();
+                    });
+                }
+            })
+            .detach();
+        }
+
         let mut snapshots = collector::spawn();
         cx.spawn_in(window, async move |this, cx| {
             while let Some(snap) = snapshots.next().await {
                 let alive = this.update(cx, |this, cx| {
                     this.histories.push(&snap);
+                    // the power history records on, paused or not, as the other histories do
+                    let ready = this.power.sample(&snap, this.hardware.as_deref(), Instant::now(), unix_now());
+                    this.write_power(ready);
+                    this.ask_usb(cx);
                     if this.paused {
                         return;
                     }
@@ -457,13 +485,20 @@ impl TaskManager {
             cx.observe_keystrokes(|this, _, _, _| this.hold.key_pressed()),
             // the last word on the way out: what the debounce hadn't written yet
             cx.on_release(|this, _| {
-                if let Some(path) = state::path() {
-                    // the write runs on its own thread and the exit waits only a moment for it: a slow or
+                let state_job = state::path().map(|path| (path, this.current_state()));
+                // the minute being recorded, so the next start's hour and day include it
+                let power_job = crate::power::log::path().map(|path| (path, this.power.tail())).filter(|(_, m)| !m.is_empty());
+                if state_job.is_some() || power_job.is_some() {
+                    // the writes run on their own thread and the exit waits only a moment for them: a slow or
                     // network profile folder must not hold the window's closing
-                    let state = this.current_state();
                     let (done, wait) = std::sync::mpsc::channel();
                     let started = std::thread::Builder::new().name("hypertask-state-exit".into()).spawn(move || {
-                        let _ = state::save(&state, &path);
+                        if let Some((path, state)) = state_job {
+                            let _ = state::save(&state, &path);
+                        }
+                        if let Some((path, minutes)) = power_job {
+                            let _ = crate::power::log::append(&path, &minutes);
+                        }
                         let _ = done.send(());
                     });
                     if started.is_ok() {
@@ -516,6 +551,7 @@ impl TaskManager {
             hot: Default::default(),
             expanded: None,
             hour: None,
+            power: Default::default(),
             perf_focus: cx.focus_handle(),
             paused: false,
             frozen: false,
@@ -896,10 +932,46 @@ impl TaskManager {
         }
     }
 
+    /// Finished minutes of the power history, appended to its file in the background.
+    fn write_power(&self, minutes: Vec<crate::power::log::Minute>) {
+        if minutes.is_empty() {
+            return;
+        }
+        let Some(path) = crate::power::log::path() else { return };
+        drop(crate::blocking::run("hypertask-power-write", move || {
+            if let Err(e) = crate::power::log::append(&path, &minutes) {
+                log::warn!("saving the power history failed: {e}");
+            }
+        }));
+    }
+
+    /// Reads what the USB devices declare they may draw, in the background, once the hardware is known and then
+    /// every ten minutes.
+    fn ask_usb(&mut self, cx: &mut Context<Self>) {
+        let now = Instant::now();
+        if self.hardware.is_none() || !self.power.usb_due(now) {
+            return;
+        }
+        self.power.usb_asked(now);
+        let job = crate::blocking::run("hypertask-usb", || {
+            let started = Instant::now();
+            let u = crate::win::usb::read();
+            log::debug!("usb: {} awake devices declare {:.1} W, {} asleep, read in {:?}", u.devices, u.declared_w, u.asleep, started.elapsed());
+            u
+        });
+        cx.spawn(async move |this, cx| {
+            if let Some(u) = job.await {
+                let _ = this.update(cx, |this, _| this.power.usb = Some(u));
+            }
+        })
+        .detach();
+    }
+
     /// The Performance page with the device's panel open.
     pub fn open_device(&mut self, device: Device, window: &mut Window, cx: &mut Context<Self>) {
         self.expanded = Some(device);
         self.hour = perf::Hour::of(&self.histories, device);
+        self.power.rebuild(device == Device::Power);
         self.open(Page::Performance, window, cx);
     }
 
@@ -918,6 +990,7 @@ impl TaskManager {
     pub fn toggle_panel(&mut self, device: Device, window: &mut Window, cx: &mut Context<Self>) {
         self.expanded = (self.expanded != Some(device)).then_some(device);
         self.hour = self.expanded.and_then(|d| perf::Hour::of(&self.histories, d));
+        self.power.rebuild(self.expanded == Some(Device::Power));
         // Esc closes the open panel: the page needs the keyboard focus for that
         window.focus(&self.perf_focus, cx);
         cx.notify();
@@ -926,6 +999,7 @@ impl TaskManager {
     pub fn collapse_panel(&mut self, cx: &mut Context<Self>) {
         self.expanded = None;
         self.hour = None;
+        self.power.rebuild(false);
         cx.notify();
     }
 
@@ -954,6 +1028,7 @@ impl TaskManager {
         let devices = devices(self.last.as_deref());
         self.readings = devices.iter().map(|&d| (d, self.histories.reading(d))).collect();
         self.hour = self.expanded.and_then(|d| perf::Hour::of(&self.histories, d));
+        self.power.rebuild(self.expanded == Some(Device::Power));
         // a disk taken out leaves its caches behind otherwise
         self.panel_caches.retain(|d, _| devices.contains(d));
         for &d in &devices {
@@ -1127,6 +1202,11 @@ impl TaskManager {
         })
         .detach();
     }
+}
+
+/// Seconds since 1970: the power history's minutes are wall-clock minutes, so a restart lands in the right one.
+fn unix_now() -> u64 {
+    std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_secs()).unwrap_or(0)
 }
 
 /// Where the window is, as the state keeps it: a maximized window keeps the place it returns to.
@@ -1359,6 +1439,7 @@ impl Render for TaskManager {
                     snap: self.last.as_deref(),
                     expanded: self.expanded,
                     hour: self.hour.as_ref(),
+                    power: &self.power,
                     first_data,
                     sheen: crate::skeleton::phase_now(motion),
                 },

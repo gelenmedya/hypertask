@@ -179,6 +179,8 @@ impl Histories {
                 None => (&EMPTY, percent, 100.0),
             },
             Device::Network => (&self.net, bits, nice_ceiling(peak(&self.net) as f64, NET_FLOOR) as f32),
+            // the Power panel keeps its own history (`power::view::PowerPanel`)
+            Device::Power => (&EMPTY, percent, 100.0),
         }
     }
 
@@ -296,6 +298,7 @@ mod tests {
             mem_cached: None,
             uptime_secs: 0,
             collect_ms: 0,
+            power: Default::default(),
         }
     }
 

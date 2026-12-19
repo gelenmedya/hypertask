@@ -88,6 +88,34 @@ pub fn percent(p: f32) -> String {
     if i18n::decimal_comma() { comma(format!("{:.1} %", p)) } else { format!("{:.1}%", p) }
 }
 
+/// Watts: one decimal below 10 W, whole watts above ("4.2 W", "187 W").
+pub fn watts(w: f32) -> String {
+    let w = if w.is_finite() { w.max(0.0) } else { 0.0 };
+    if w < 10.0 { comma(format!("{w:.1} {}", text::unit_w())) } else { format!("{w:.0} {}", text::unit_w()) }
+}
+
+/// Energy: watt-hours up to a kilowatt-hour, then kilowatt-hours ("35.2 Wh", "1.84 kWh").
+pub fn energy(wh: f64) -> String {
+    let wh = if wh.is_finite() { wh.max(0.0) } else { 0.0 };
+    if wh >= 1000.0 {
+        comma(format!("{:.2} {}", wh / 1000.0, text::unit_kwh()))
+    } else if wh >= 100.0 {
+        format!("{wh:.0} {}", text::unit_wh())
+    } else {
+        comma(format!("{wh:.1} {}", text::unit_wh()))
+    }
+}
+
+/// A span of recorded time: "7 h 12 min", "45 min".
+pub fn span(secs: f32) -> String {
+    let m = if secs.is_finite() { (secs.max(0.0) / 60.0).round() as u64 } else { 0 };
+    match (m / 60, m % 60) {
+        (0, m) => text::minutes_only(m),
+        (h, 0) => text::hours_only(h),
+        (h, m) => text::hours_minutes(h, m),
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -129,5 +157,18 @@ mod tests {
     #[test]
     fn percent_in_english() {
         assert_eq!(percent(12.34), "12.3%");
+    }
+
+    #[test]
+    fn watts_energy_and_spans_are_written_for_people() {
+        assert_eq!(watts(4.24), "4.2 W");
+        assert_eq!(watts(187.4), "187 W");
+        assert_eq!(watts(f32::NAN), "0.0 W");
+        assert_eq!(energy(35.24), "35.2 Wh");
+        assert_eq!(energy(512.0), "512 Wh");
+        assert_eq!(energy(1840.0), "1.84 kWh");
+        assert_eq!(span(45.0 * 60.0), "45 min");
+        assert_eq!(span((7 * 3600 + 12 * 60) as f32), "7 h 12 min");
+        assert_eq!(span(86_400.0), "24 h");
     }
 }

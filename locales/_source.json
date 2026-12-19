@@ -1984,5 +1984,281 @@
   "key": "The numbers and the rows stand still until you press it again",
   "tr": "The numbers and the rows stand still until you press it again",
   "en": "The numbers and the rows stand still until you press it again"
+ },
+ {
+  "id": "c633e015",
+  "key": "Disks",
+  "tr": "Disks",
+  "en": "Disks"
+ },
+ {
+  "id": "277c9841",
+  "key": "Board and the rest",
+  "tr": "Board and the rest",
+  "en": "Board and the rest"
+ },
+ {
+  "id": "d20c0cd6",
+  "key": "W",
+  "tr": "W",
+  "en": "W"
+ },
+ {
+  "id": "66f80f1a",
+  "key": "Wh",
+  "tr": "Wh",
+  "en": "Wh"
+ },
+ {
+  "id": "5d87fb3d",
+  "key": "kWh",
+  "tr": "kWh",
+  "en": "kWh"
+ },
+ {
+  "id": "8b3dc597",
+  "key": "Now",
+  "tr": "Now",
+  "en": "Now"
+ },
+ {
+  "id": "343805b5",
+  "key": "Last hour",
+  "tr": "Last hour",
+  "en": "Last hour"
+ },
+ {
+  "id": "4103c5d6",
+  "key": "Last 24 hours",
+  "tr": "Last 24 hours",
+  "en": "Last 24 hours"
+ },
+ {
+  "id": "17278db5",
+  "key": "Energy",
+  "tr": "Energy",
+  "en": "Energy"
+ },
+ {
+  "id": "209e8105",
+  "key": "mean ± σ",
+  "tr": "mean ± σ",
+  "en": "mean ± σ"
+ },
+ {
+  "id": "e272b93e",
+  "key": "min {min} · max {max}",
+  "tr": "min {min} · max {max}",
+  "en": "min {min} · max {max}"
+ },
+ {
+  "id": "18000261",
+  "key": "measured",
+  "tr": "measured",
+  "en": "measured"
+ },
+ {
+  "id": "9a702637",
+  "key": "estimate",
+  "tr": "estimate",
+  "en": "estimate"
+ },
+ {
+  "id": "bedb12b9",
+  "key": "included",
+  "tr": "included",
+  "en": "included"
+ },
+ {
+  "id": "73de19bc",
+  "key": "{measured} measured + {estimated} estimated",
+  "tr": "{measured} measured + {estimated} estimated",
+  "en": "{measured} measured + {estimated} estimated"
+ },
+ {
+  "id": "5c6c0389",
+  "key": "Components",
+  "tr": "Components",
+  "en": "Components"
+ },
+ {
+  "id": "0f7111e3",
+  "key": "From the wall (estimate)",
+  "tr": "From the wall (estimate)",
+  "en": "From the wall (estimate)"
+ },
+ {
+  "id": "b391b588",
+  "key": "recorded {recorded} of {span}",
+  "tr": "recorded {recorded} of {span}",
+  "en": "recorded {recorded} of {span}"
+ },
+ {
+  "id": "3b5ad2fc",
+  "key": "nothing recorded yet",
+  "tr": "nothing recorded yet",
+  "en": "nothing recorded yet"
+ },
+ {
+  "id": "7a014ea6",
+  "key": "{h} h {m} min",
+  "tr": "{h} h {m} min",
+  "en": "{h} h {m} min"
+ },
+ {
+  "id": "7eebb6a4",
+  "key": "{m} min",
+  "tr": "{m} min",
+  "en": "{m} min"
+ },
+ {
+  "id": "4f856dd8",
+  "key": "Share",
+  "tr": "Share",
+  "en": "Share"
+ },
+ {
+  "id": "1188f3b4",
+  "key": "Memory: {n} × {kind}",
+  "tr": "Memory: {n} × {kind}",
+  "en": "Memory: {n} × {kind}"
+ },
+ {
+  "id": "cf0b51c5",
+  "key": "Motherboard and chipset",
+  "tr": "Motherboard and chipset",
+  "en": "Motherboard and chipset"
+ },
+ {
+  "id": "f2c38c97",
+  "key": "Board, fan and wireless",
+  "tr": "Board, fan and wireless",
+  "en": "Board, fan and wireless"
+ },
+ {
+  "id": "98a6ba58",
+  "key": "Fans and pump",
+  "tr": "Fans and pump",
+  "en": "Fans and pump"
+ },
+ {
+  "id": "5e5888ef",
+  "key": "Network adapters",
+  "tr": "Network adapters",
+  "en": "Network adapters"
+ },
+ {
+  "id": "325844fb",
+  "key": "CPU voltage regulator losses",
+  "tr": "CPU voltage regulator losses",
+  "en": "CPU voltage regulator losses"
+ },
+ {
+  "id": "6e7677a1",
+  "key": "USB devices ({n})",
+  "tr": "USB devices ({n})",
+  "en": "USB devices ({n})"
+ },
+ {
+  "id": "14d7d8cb",
+  "key": "Measured by the processor's own energy counter (RAPL package, Windows' Energy Meter counters)",
+  "tr": "Measured by the processor's own energy counter (RAPL package, Windows' Energy Meter counters)",
+  "en": "Measured by the processor's own energy counter (RAPL package, Windows' Energy Meter counters)"
+ },
+ {
+  "id": "08e1059e",
+  "key": "Measured by the NVIDIA driver (NVML): the whole card",
+  "tr": "Measured by the NVIDIA driver (NVML): the whole card",
+  "en": "Measured by the NVIDIA driver (NVML): the whole card"
+ },
+ {
+  "id": "dfb756a4",
+  "key": "Measured by the processor's memory energy counter (RAPL DRAM)",
+  "tr": "Measured by the processor's memory energy counter (RAPL DRAM)",
+  "en": "Measured by the processor's memory energy counter (RAPL DRAM)"
+ },
+ {
+  "id": "eae63556",
+  "key": "Estimate: no energy counter here. From the processor's class ({tdp} W), its load and its speed; about ±30 %, more at full boost",
+  "tr": "Estimate: no energy counter here. From the processor's class ({tdp} W), its load and its speed; about ±30 %, more at full boost",
+  "en": "Estimate: no energy counter here. From the processor's class ({tdp} W), its load and its speed; about ±30 %, more at full boost"
+ },
+ {
+  "id": "ef47bce3",
+  "key": "Estimate: no meter for this card. From its memory size (its class) and its load; about ±50 %",
+  "tr": "Estimate: no meter for this card. From its memory size (its class) and its load; about ±50 %",
+  "en": "Estimate: no meter for this card. From its memory size (its class) and its load; about ±50 %"
+ },
+ {
+  "id": "f5609ee5",
+  "key": "Integrated graphics: its power is part of the processor's figure, so it is not added again",
+  "tr": "Integrated graphics: its power is part of the processor's figure, so it is not added again",
+  "en": "Integrated graphics: its power is part of the processor's figure, so it is not added again"
+ },
+ {
+  "id": "17af3c0a",
+  "key": "Estimate: {idle}–{busy} W a module for this memory type, by the processor's load (no memory activity counter); about ±50 %",
+  "tr": "Estimate: {idle}–{busy} W a module for this memory type, by the processor's load (no memory activity counter); about ±50 %",
+  "en": "Estimate: {idle}–{busy} W a module for this memory type, by the processor's load (no memory activity counter); about ±50 %"
+ },
+ {
+  "id": "bce4afcf",
+  "key": "Estimate: {idle} W idle to {busy} W busy for this kind of drive, by its active time; about ±50 %",
+  "tr": "Estimate: {idle} W idle to {busy} W busy for this kind of drive, by its active time; about ±50 %",
+  "en": "Estimate: {idle} W idle to {busy} W busy for this kind of drive, by its active time; about ±50 %"
+ },
+ {
+  "id": "8ec2d528",
+  "key": "A virtual disk: a file on another drive, with no power of its own",
+  "tr": "A virtual disk: a file on another drive, with no power of its own",
+  "en": "A virtual disk: a file on another drive, with no power of its own"
+ },
+ {
+  "id": "b2816a26",
+  "key": "Estimate: a fixed {w} W; HyperTask has no way to measure it",
+  "tr": "Estimate: a fixed {w} W; HyperTask has no way to measure it",
+  "en": "Estimate: a fixed {w} W; HyperTask has no way to measure it"
+ },
+ {
+  "id": "b426b354",
+  "key": "Estimate: 10 % of the processor's power, lost in its voltage regulators before the processor counts it",
+  "tr": "Estimate: 10 % of the processor's power, lost in its voltage regulators before the processor counts it",
+  "en": "Estimate: 10 % of the processor's power, lost in its voltage regulators before the processor counts it"
+ },
+ {
+  "id": "01c3fdcb",
+  "key": "Estimate: a quarter of the {declared} W the awake devices declare as their most; the declared maximum is an upper bound. Sleeping devices not asked: {asleep}",
+  "tr": "Estimate: a quarter of the {declared} W the awake devices declare as their most; the declared maximum is an upper bound. Sleeping devices not asked: {asleep}",
+  "en": "Estimate: a quarter of the {declared} W the awake devices declare as their most; the declared maximum is an upper bound. Sleeping devices not asked: {asleep}"
+ },
+ {
+  "id": "f7b16d8b",
+  "key": "USB devices: up to {w}",
+  "tr": "USB devices: up to {w}",
+  "en": "USB devices: up to {w}"
+ },
+ {
+  "id": "b210f00e",
+  "key": "The components' sum through an assumed power supply efficiency (80 PLUS Gold-like curve, {eff} at this load). Monitors and anything on its own plug are not included. Not checked against a wattmeter.",
+  "tr": "The components' sum through an assumed power supply efficiency (80 PLUS Gold-like curve, {eff} at this load). Monitors and anything on its own plug are not included. Not checked against a wattmeter.",
+  "en": "The components' sum through an assumed power supply efficiency (80 PLUS Gold-like curve, {eff} at this load). Monitors and anything on its own plug are not included. Not checked against a wattmeter."
+ },
+ {
+  "id": "e5483442",
+  "key": "σ is the standard deviation of the one-second samples (time-weighted) over the recorded time. Energy counts only the recorded time: HyperTask records while its window is open.",
+  "tr": "σ is the standard deviation of the one-second samples (time-weighted) over the recorded time. Energy counts only the recorded time: HyperTask records while its window is open.",
+  "en": "σ is the standard deviation of the one-second samples (time-weighted) over the recorded time. Energy counts only the recorded time: HyperTask records while its window is open."
+ },
+ {
+  "id": "4dd13907",
+  "key": "No PC has one sensor for its whole power: the total adds what is measured and what is estimated, each line marked",
+  "tr": "No PC has one sensor for its whole power: the total adds what is measured and what is estimated, each line marked",
+  "en": "No PC has one sensor for its whole power: the total adds what is measured and what is estimated, each line marked"
+ },
+ {
+  "id": "d09559d1",
+  "key": "{h} h",
+  "tr": "{h} h",
+  "en": "{h} h"
  }
 ]

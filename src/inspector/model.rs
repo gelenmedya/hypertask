@@ -240,6 +240,8 @@ fn headline(device: Device, s: &Snapshot) -> Option<String> {
             .zip(d.net_tx_bps)
             .map(|(rx, tx)| text::tile_net(&format::bits(rx.saturating_mul(8)), &format::bits(tx.saturating_mul(8)))),
         Device::Gpu => d.gpu.map(format::percent),
+        // not listed on the card (`devices` has no power panel)
+        Device::Power => None,
     }
 }
 
@@ -548,6 +550,7 @@ mod tests {
             mem_cached: None,
             uptime_secs: 0,
             collect_ms: 1,
+            power: Default::default(),
         }
     }
 

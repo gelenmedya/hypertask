@@ -107,4 +107,6 @@ pub struct Snapshot {
     pub uptime_secs: u64,
     /// How long the collection pass took: a slow system shows up here, not as a frozen window.
     pub collect_ms: u32,
+    /// What the machine's power meters read in this pass (`win::power`); the Power panel estimates the rest.
+    pub power: crate::win::power::Readings,
 }

@@ -177,6 +177,8 @@ struct Collector {
     rules_rx: crate::rules::RulesRx,
     /// Leak hints over the passes this collector has seen.
     leaks: crate::leaks::LeakWatch,
+    /// The processor's energy counters and NVIDIA's library, opened once (the Power panel).
+    meters: crate::win::power::Meters,
 }
 
 impl Collector {
@@ -198,6 +200,7 @@ impl Collector {
             rules: crate::rules::RuleBook::new(crate::rules::saved().unwrap_or_else(crate::rules::loaded)),
             rules_rx,
             leaks: crate::leaks::LeakWatch::new(),
+            meters: crate::win::power::Meters::open(),
         }
     }
 
@@ -256,6 +259,7 @@ impl Collector {
         let system = sysproc::system_times();
         let (mem_total, mem_avail) = sysproc::memory().unwrap_or_default();
         let devices = self.counters.as_mut().map(|c| c.sample()).unwrap_or_default();
+        let power = self.meters.read();
         let commit = sysproc::commit_and_cache();
         let windows = appinfo::window_pids();
         let net = self.net.then(netetw::take);
@@ -399,6 +403,7 @@ impl Collector {
             mem_cached: commit.map(|(_, _, cache)| cache),
             uptime_secs: sysproc::uptime_secs(),
             collect_ms: started.elapsed().as_millis().min(u32::MAX as u128) as u32,
+            power,
         }
     }
 }
