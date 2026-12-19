@@ -53,6 +53,8 @@ pub struct State {
     pub inspector_width: Option<f32>,
     /// The Processes table's columns by their saved names, in order (`procs::columns`).
     pub columns: Option<Vec<String>>,
+    /// What the GPU tile of the Now strip shows (`gpumem::TileView::key`); `None`: the first view.
+    pub gpu_tile_view: Option<String>,
 }
 
 impl State {
@@ -80,6 +82,7 @@ impl State {
             inspector_open: field(map, "inspector_open"),
             inspector_width: field(map, "inspector_width"),
             columns: field(map, "columns"),
+            gpu_tile_view: field(map, "gpu_tile_view"),
         }
     }
 
@@ -175,6 +178,7 @@ mod tests {
             inspector_open: true,
             inspector_width: Some(412.5),
             columns: Some(vec!["name".into(), "cpu".into(), "threads".into()]),
+            gpu_tile_view: Some("text".into()),
         };
         assert_eq!(State::parse(&s.to_json()), s);
     }
@@ -298,5 +302,21 @@ mod tests {
         assert_eq!((r.w, r.h), (MIN_WIDTH, MIN_HEIGHT));
         assert_eq!(fit(&window(f32::NAN, 0., 800., 600.), &screen()), None);
         assert_eq!(fit(&window(0., 0., 1.0e9, 600.), &screen()), None);
+    }
+
+    #[test]
+    fn the_gpu_tile_view_is_kept_and_an_old_or_odd_file_gives_the_default() {
+        use crate::gpumem::TileView;
+        let view = |s: &State| s.gpu_tile_view.as_deref().and_then(TileView::from_key).unwrap_or_default();
+        let kept = State { gpu_tile_view: Some(TileView::Load.key().into()), ..State::default() };
+        assert_eq!(view(&State::parse(&kept.to_json())), TileView::Load);
+        // a file written before the field existed
+        let old = State::parse(r#"{"page": "services", "rail_collapsed": true}"#);
+        assert_eq!((old.gpu_tile_view.clone(), view(&old), old.page.as_deref()), (None, TileView::Memory, Some("services")));
+        // a name from some other version, and a value of the wrong type: the first view, the rest kept
+        let odd = State::parse(r#"{"gpu_tile_view": "sparkline", "page": "services"}"#);
+        assert_eq!((view(&odd), odd.page.as_deref()), (TileView::Memory, Some("services")));
+        let bad = State::parse(r#"{"gpu_tile_view": 7, "page": "services"}"#);
+        assert_eq!((bad.gpu_tile_view, bad.page.as_deref()), (None, Some("services")));
     }
 }

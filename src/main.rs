@@ -13,6 +13,7 @@ mod empty;
 mod elevate;
 mod format;
 mod glass;
+mod gpumem;
 mod history;
 mod leaks;
 mod rules;
