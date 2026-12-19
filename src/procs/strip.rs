@@ -19,6 +19,7 @@ use crate::app::{Device, TaskManager, devices};
 use crate::chart::flow::Drawing;
 use crate::chart::sparkline::{PathCache, Shape, sparkline};
 use crate::format;
+use crate::gpumem::Usage;
 use crate::history::Reading;
 use crate::look::Look;
 use crate::look::palette::MetricColors;
@@ -182,8 +183,15 @@ impl Hot {
     }
 }
 
+/// A tile's graphics-memory figure, short enough for a narrow tile: "21.4 GB" (a gigabyte with one decimal; below a
+/// gigabyte, whole megabytes).
+fn compact_bytes(n: u64) -> String {
+    const GB: f64 = 1024.0 * 1024.0 * 1024.0;
+    if n as f64 >= GB { format::decimal(format!("{:.1} {}", n as f64 / GB, text::unit_gb())) } else { format::bytes(n) }
+}
+
 /// The line under a tile's figure: what the number means.
-fn caption(tile: Tile, snap: Option<&Snapshot>) -> String {
+fn caption(tile: Tile, snap: Option<&Snapshot>, gpu: Option<&Usage>) -> String {
     let Some(s) = snap else { return String::new() };
     let d = &s.devices;
     match tile {
@@ -195,9 +203,11 @@ fn caption(tile: Tile, snap: Option<&Snapshot>) -> String {
             Some((rx, tx)) => text::tile_net(&format::bits(rx.saturating_mul(8)), &format::bits(tx.saturating_mul(8))),
             None => String::new(),
         },
-        Tile::Gpu if !d.gpu_memory.is_empty() => {
-            text::tile_gpu_memory(&format::bytes(d.gpu_memory.iter().map(|m| m.dedicated).sum()))
-        }
+        // dedicated in use, then shared in use: what spills out of the card shows here before the page is opened
+        Tile::Gpu if !d.gpu_memory.is_empty() => match gpu {
+            Some(u) => text::tile_gpu_memory_shared(&compact_bytes(u.dedicated), &compact_bytes(u.shared)),
+            None => text::tile_gpu_memory(&format::bytes(d.gpu_memory.iter().map(|m| m.dedicated).sum())),
+        },
         Tile::Gpu => String::new(),
     }
 }
@@ -212,6 +222,8 @@ pub struct StripState<'a> {
     /// The strip's height now: it moves while it folds or opens.
     pub height: f32,
     pub hot: [bool; 5],
+    /// The graphics memory in use now, for the GPU tile's line and its warning.
+    pub gpu_memory: Option<&'a Usage>,
 }
 
 pub fn render(s: StripState, look: &Look, cx: &mut Context<TaskManager>) -> AnyElement {
@@ -237,7 +249,12 @@ fn one(s: &StripState, tile: Tile, look: &Look, cx: &mut Context<TaskManager>) -
     let figure_color = if hot { look.metrics.warm } else if series.is_some() { p.text } else { p.text_tertiary };
     let scale = reading.zip(series.as_ref()).map(|(r, ser)| crate::perf::whole(&(r.fmt)(ser.max)));
     let name = tile.label();
-    let tip = if sorted { text::tile_open_tip(name) } else { text::tile_sort_tip(name) };
+    // the GPU tile's second line turns amber when the card's own memory is full and the shared memory is in use
+    let spills = tile == Tile::Gpu && s.gpu_memory.is_some_and(Usage::spills);
+    let mut tip = if sorted { text::tile_open_tip(name) } else { text::tile_sort_tip(name) };
+    if spills {
+        tip = format!("{tip}\n{}", text::gpu_memory_spilled());
+    }
     let cache = s.caches.get(&tile).cloned().unwrap_or_default();
 
     div()
@@ -295,8 +312,20 @@ fn one(s: &StripState, tile: Tile, look: &Look, cx: &mut Context<TaskManager>) -
                         ),
                 )
                 .child(
-                    // not under the corner arrow
-                    div().text_size(px(11.)).text_color(p.text_secondary).truncate().pr(px(18.)).child(caption(tile, s.snap)),
+                    // not under the corner arrow; the dot is the warning's sign besides its colour
+                    h_flex()
+                        .gap_1()
+                        .items_center()
+                        .pr(px(18.))
+                        .when(spills, |el| el.child(div().flex_none().size(px(6.)).rounded_full().bg(look.metrics.warm)))
+                        .child(
+                            div()
+                                .min_w_0()
+                                .text_size(px(11.))
+                                .text_color(if spills { look.metrics.warm } else { p.text_secondary })
+                                .truncate()
+                                .child(caption(tile, s.snap, s.gpu_memory)),
+                        ),
                 ),
         )
         // the corner arrow: straight to the device's page
@@ -330,12 +359,21 @@ mod tests {
     // not `super::*`: gpui's glob brings its own `test` macro, which shadows the built-in one
     use std::time::{Duration, Instant};
 
-    use super::{Click, HEIGHT, Hot, Sort, SortKey, StripMode, Tile, click, rows_fit, wanted_height};
+    use super::{Click, HEIGHT, Hot, Sort, SortKey, StripMode, Tile, click, compact_bytes, rows_fit, wanted_height};
 
     fn at(secs: u64) -> Instant {
         // a fixed base, so the test's times are exact
         static BASE: std::sync::OnceLock<Instant> = std::sync::OnceLock::new();
         *BASE.get_or_init(Instant::now) + Duration::from_secs(secs)
+    }
+
+    #[test]
+    fn the_gpu_tile_writes_gigabytes_with_one_decimal_and_small_amounts_as_they_are() {
+        let gb = 1024u64 * 1024 * 1024;
+        assert_eq!(compact_bytes(21 * gb + gb * 4 / 10), "21.4 GB");
+        assert_eq!(compact_bytes(gb), "1.0 GB");
+        assert_eq!(compact_bytes(300 * 1024 * 1024), "300.0 MB");
+        assert_eq!(compact_bytes(0), "0 B");
     }
 
     #[test]

@@ -110,6 +110,18 @@ pub fn dedicated_gpu_memory() -> &'static str {
 pub fn shared_gpu_memory() -> &'static str {
     t!("Shared GPU memory")
 }
+pub fn dedicated_gpu_memory_usage() -> &'static str {
+    t!("Dedicated GPU memory usage")
+}
+pub fn shared_gpu_memory_usage() -> &'static str {
+    t!("Shared GPU memory usage")
+}
+pub fn gpu_memory() -> &'static str {
+    t!("GPU memory")
+}
+pub fn gpu_memory_spilled() -> &'static str {
+    t!("Dedicated memory is full: the GPU is using shared (system) memory, which is much slower")
+}
 pub fn driver_version() -> &'static str {
     t!("Driver version")
 }
@@ -694,6 +706,10 @@ pub fn tile_net(rx: &str, tx: &str) -> String {
 }
 pub fn tile_gpu_memory(used: &str) -> String {
     fill(t!("{used} graphics memory"), &[("used", used)])
+}
+/// A tile's line for the graphics memory when the shared part is known: "21,4 GB + 1,3 GB shared".
+pub fn tile_gpu_memory_shared(used: &str, shared: &str) -> String {
+    fill(t!("{used} + {shared} shared"), &[("used", used), ("shared", shared)])
 }
 pub fn tile_sort_tip(name: &str) -> String {
     fill(t!("Sort the table by {name}"), &[("name", name)])

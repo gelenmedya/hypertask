@@ -5,6 +5,7 @@ use std::collections::HashMap;
 use std::sync::Arc;
 
 use gpui_kit::component::chart::AreaChart;
+use gpui_kit::component::tooltip::Tooltip;
 use gpui_kit::component::{h_flex, v_flex};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
@@ -14,6 +15,7 @@ use crate::chart::flow::Drawing;
 use crate::chart::sparkline::{PathCache, Series, Shape, sparkline};
 use crate::empty::{self, Body};
 use crate::format;
+use crate::gpumem::Usage;
 use crate::history::{Histories, RETAINED, Reading};
 use crate::win::hwinfo::Hardware;
 use crate::look::Look;
@@ -34,6 +36,10 @@ pub struct PerfState<'a> {
     pub drawing: Drawing,
     /// Each panel chart's built paths, kept between frames.
     pub caches: &'a HashMap<Device, PathCache>,
+    /// The two graphics-memory charts of an opened GPU panel (dedicated, shared).
+    pub memory_caches: &'a [PathCache; 2],
+    /// The graphics memory in use now, of the adapter the GPU panel shows.
+    pub gpu_memory: Option<&'a Usage>,
     pub hardware: Option<&'a Hardware>,
     pub snap: Option<&'a Snapshot>,
     pub expanded: Option<Device>,
@@ -50,19 +56,46 @@ pub struct PerfState<'a> {
 /// panel, so a frame of the flowing chart copies nothing.
 pub struct Hour {
     pub device: Device,
+    /// The load chart's hour; `None` while the device has no load figure (the GPU's memory can still have charts).
+    pub series: Option<Arc<Series>>,
+    pub seconds: Option<Arc<Vec<f32>>>,
+    /// The GPU panel's two memory charts (dedicated, shared), each scaled to its total; `None` while the adapter's
+    /// totals or its history are not known.
+    pub memory: Option<[MemoryChart; 2]>,
+}
+
+/// An opened GPU panel's hour of one kind of graphics memory, in bytes, built as the load chart's is.
+pub struct MemoryChart {
     pub series: Arc<Series>,
     pub seconds: Arc<Vec<f32>>,
 }
 
-impl Hour {
-    pub fn of(histories: &Histories, device: Device) -> Option<Hour> {
-        let (values, top) = histories.hour(device)?;
+impl MemoryChart {
+    fn of(values: Vec<f32>, total: u64) -> MemoryChart {
         let (drawn, bucket) = decimated(&values, PANEL_WIDTH_PX);
-        Some(Hour {
-            device,
-            series: Arc::new(Series { values: drawn, max: top, span: RETAINED, bucket }),
+        MemoryChart {
+            series: Arc::new(Series { values: drawn, max: total as f32, span: RETAINED, bucket }),
             seconds: Arc::new(values),
-        })
+        }
+    }
+}
+
+impl Hour {
+    pub fn of(histories: &Histories, device: Device, gpu: Option<&Usage>) -> Option<Hour> {
+        let load = histories.hour(device).map(|(values, top)| {
+            let (drawn, bucket) = decimated(&values, PANEL_WIDTH_PX);
+            (Arc::new(Series { values: drawn, max: top, span: RETAINED, bucket }), Arc::new(values))
+        });
+        let memory = gpu.filter(|_| device == Device::Gpu).and_then(|u| {
+            let h = histories.gpu_memory.get(u.adapter.as_deref()?)?;
+            let (dedicated, shared) = (u.dedicated_total.filter(|&t| t > 0)?, u.shared_total.filter(|&t| t > 0)?);
+            Some([MemoryChart::of(h.dedicated.iter().collect(), dedicated), MemoryChart::of(h.shared.iter().collect(), shared)])
+        });
+        if load.is_none() && memory.is_none() {
+            return None;
+        }
+        let (series, seconds) = load.unzip();
+        Some(Hour { device, series, seconds, memory })
     }
 }
 
@@ -81,6 +114,8 @@ struct Panel {
     /// The device's own name under the label ("AMD Ryzen 5 5600G", "Ethernet"), as Task Manager heads its charts.
     subtitle: Option<String>,
     details: Vec<String>,
+    /// The GPU panel's graphics memory (both kinds, used and total); `None` for the other devices.
+    memory: Option<Usage>,
 }
 
 pub(crate) fn subtitle(device: Device, hw: &Hardware) -> Option<String> {
@@ -95,6 +130,12 @@ pub(crate) fn subtitle(device: Device, hw: &Hardware) -> Option<String> {
 
 /// What the machine is, after the live figures: the lines Task Manager lists under each chart.
 pub(crate) fn hardware_details(device: Device, hw: &Hardware) -> Vec<String> {
+    hardware_lines(device, hw, None)
+}
+
+/// [`hardware_details`], without the memory totals of the adapter the GPU panel shows live figures for (`memory`):
+/// those totals are then written beside what is in use.
+fn hardware_lines(device: Device, hw: &Hardware, memory: Option<&Usage>) -> Vec<String> {
     let mut v = Vec::new();
     let mut add = |label: &str, value: Option<String>| {
         if let Some(value) = value {
@@ -127,8 +168,11 @@ pub(crate) fn hardware_details(device: Device, hw: &Hardware) -> Vec<String> {
         }
         Device::Gpu => {
             for g in &hw.gpus {
-                add(text::dedicated_gpu_memory(), Some(format::bytes(g.dedicated)));
-                add(text::shared_gpu_memory(), Some(format::bytes(g.shared)));
+                let shown = memory.and_then(|u| u.adapter.as_deref()).is_some_and(|a| a.starts_with(&format!("{}_", g.luid)));
+                if !shown {
+                    add(text::dedicated_gpu_memory(), Some(format::bytes(g.dedicated)));
+                    add(text::shared_gpu_memory(), Some(format::bytes(g.shared)));
+                }
                 add(text::driver_version(), g.driver.clone());
             }
         }
@@ -213,6 +257,7 @@ fn panels(s: &PerfState, look: &Look) -> Vec<Panel> {
             chart: None,
             fmt: format::percent,
         });
+        let memory = s.gpu_memory.filter(|_| device == Device::Gpu).cloned();
         Panel {
             device,
             label: device_label(device, s.snap),
@@ -224,18 +269,19 @@ fn panels(s: &PerfState, look: &Look) -> Vec<Panel> {
             color: device_color(device, &look.metrics),
             // an opened panel shows the whole retained hour (built once per sample, `Hour`); every other the minute
             chart: match s.hour {
-                Some(h) if s.expanded == Some(device) && h.device == device => Some(h.series.clone()),
+                Some(h) if s.expanded == Some(device) && h.device == device => h.series.clone(),
                 _ => r.chart,
             },
-            seconds: s.hour.filter(|h| s.expanded == Some(device) && h.device == device).map(|h| h.seconds.clone()),
+            seconds: s.hour.filter(|h| s.expanded == Some(device) && h.device == device).and_then(|h| h.seconds.clone()),
             cache: s.caches.get(&device).cloned().unwrap_or_default(),
             fmt: r.fmt,
             subtitle: s.hardware.and_then(|hw| subtitle(device, hw)),
             details: {
                 let mut d = s.snap.map(|snap| details(device, snap)).unwrap_or_default();
-                d.extend(s.hardware.map(|hw| hardware_details(device, hw)).unwrap_or_default());
+                d.extend(s.hardware.map(|hw| hardware_lines(device, hw, memory.as_ref())).unwrap_or_default());
                 d
             },
+            memory,
         }
     })
     .collect()
@@ -292,7 +338,7 @@ pub(crate) fn whole(s: &str) -> String {
 #[allow(clippy::too_many_arguments)] // a chart's whole state, laid out once per frame
 fn chart(
     drawing: Drawing,
-    device: Device,
+    id: (&'static str, usize),
     series: Arc<Series>,
     seconds: Option<Arc<Vec<f32>>>,
     cache: PathCache,
@@ -303,7 +349,7 @@ fn chart(
     let (top, span) = (series.max, series.span);
     // the tooltip names every second, also where the line is drawn thinned
     let hover = AreaChart::new(padded(seconds.as_deref().map_or(&series.values[..], |v| &v[..]), span))
-        .id(("perf-chart", device.id()))
+        .id(id)
         // the x labels are hidden; they name each point for the tooltip
         .x(move |d: &Point| SharedString::from(text::seconds_ago(span - 1 - d.0)))
         .y(|d: &Point| d.1.unwrap_or(0.0))
@@ -351,10 +397,117 @@ fn chart(
         .into_any_element()
 }
 
+/// A byte count on a graphics-memory chart: its tooltip and the scale's top.
+fn memory_bytes(v: f32) -> String {
+    format::bytes(v as u64)
+}
+
+/// "used / total", or only what is in use while the total is not known.
+fn memory_figure(used: u64, total: Option<u64>) -> String {
+    match total {
+        Some(total) => format::used_of_total(used, total),
+        None => format::bytes(used),
+    }
+}
+
+/// The GPU panel's graphics memory, as Task Manager's GPU page has it: the dedicated and the shared memory each with
+/// what is in use out of its total, as a thin bar in a closed panel and as the hour's chart in an open one, scaled to
+/// the total. When the dedicated memory is full and the GPU has moved on into the shared (`Usage::spills`), the
+/// shared figure, bar and chart take the warning colour and a line says why.
+fn memory_section(u: &Usage, charts: Option<&[MemoryChart; 2]>, expanded: bool, s: &PerfState, look: &Look, color: Hsla) -> AnyElement {
+    let pal = &look.palette;
+    let spills = u.spills();
+    let rows = [
+        (text::dedicated_gpu_memory_usage(), u.dedicated, u.dedicated_total, color, false),
+        (text::shared_gpu_memory_usage(), u.shared, u.shared_total, if spills { look.metrics.warm } else { color }, spills),
+    ];
+    let sections = rows.into_iter().enumerate().map(|(i, (label, used, total, color, warn))| {
+        let share = total.filter(|&t| t > 0).map(|t| (used as f64 / t as f64).clamp(0.0, 1.0) as f32);
+        let head = h_flex()
+            .justify_between()
+            .items_end()
+            .gap_2()
+            .text_xs()
+            .child(div().min_w_0().truncate().text_color(if warn { look.metrics.warm } else { pal.text_secondary }).child(label))
+            .child(
+                h_flex()
+                    .gap_1p5()
+                    .items_center()
+                    .flex_none()
+                    // a dot besides the colour: the warning is never the colour alone
+                    .when(warn, |el| el.child(div().size(px(7.)).rounded_full().bg(look.metrics.warm)))
+                    .child(
+                        div()
+                            .text_color(if warn { look.metrics.warm } else { pal.text })
+                            .font_features(text::tabular_digits())
+                            .child(memory_figure(used, total)),
+                    ),
+            );
+        let body = match (expanded, charts, share) {
+            (true, Some(c), _) => div()
+                .h(px(80.))
+                .child(chart(
+                    s.drawing.clone(),
+                    ("gpu-memory-chart", i),
+                    c[i].series.clone(),
+                    Some(c[i].seconds.clone()),
+                    s.memory_caches[i].clone(),
+                    memory_bytes,
+                    color,
+                    pal,
+                ))
+                .into_any_element(),
+            (_, _, Some(share)) => div()
+                .h(px(4.))
+                .w_full()
+                .rounded_full()
+                .bg(pal.divider)
+                .child(div().h_full().w(relative(share)).rounded_full().bg(color))
+                .into_any_element(),
+            _ => div().into_any_element(),
+        };
+        v_flex()
+            .id(("gpu-memory", i))
+            .gap_1()
+            .child(head)
+            .child(body)
+            .when(warn, |el| {
+                el.child(div().text_xs().text_color(look.metrics.warm).child(text::gpu_memory_spilled()))
+                    .tooltip(move |window, cx| Tooltip::new(text::gpu_memory_spilled()).build(window, cx))
+            })
+            .into_any_element()
+    });
+    v_flex().gap_2().children(sections).into_any_element()
+}
+
+/// The lines Task Manager lists under the GPU charts: each kind of memory and both together, in use out of the total.
+fn memory_lines(u: &Usage, look: &Look) -> Vec<AnyElement> {
+    let (all_used, all_total) = u.all();
+    let line = |label: &str, used: u64, total: Option<u64>, warn: bool| {
+        div()
+            .when(warn, |el| el.text_color(look.metrics.warm))
+            .child(text::detail(label, &memory_figure(used, total)))
+            .into_any_element()
+    };
+    vec![
+        line(text::dedicated_gpu_memory(), u.dedicated, u.dedicated_total, false),
+        line(text::shared_gpu_memory(), u.shared, u.shared_total, u.spills()),
+        line(text::gpu_memory(), all_used, all_total, false),
+    ]
+}
+
 fn panel(p: Panel, expanded: bool, s: &PerfState, look: &Look, cx: &mut Context<TaskManager>) -> AnyElement {
     let (drawing, first, sheen) = (s.drawing.clone(), &s.first_data, s.sheen);
     let pal = &look.palette;
     let device = p.device;
+    let memory = p.memory.as_ref().map(|u| {
+        let charts = s.hour.filter(|h| expanded && h.device == device).and_then(|h| h.memory.as_ref());
+        (memory_section(u, charts, expanded, s, look, p.color), memory_lines(u, look))
+    });
+    let (memory, memory_lines) = match memory {
+        Some((section, lines)) => (Some(section), lines),
+        None => (None, Vec::new()),
+    };
     // a missing value is muted, as on the sidebar cards
     let value_color = if p.chart.is_some() {
         p.color
@@ -364,7 +517,7 @@ fn panel(p: Panel, expanded: bool, s: &PerfState, look: &Look, cx: &mut Context<
     let body = match p.chart {
         Some(series) => div()
             .h(px(if expanded { 200. } else { 120. }))
-            .child(chart(drawing, device, series, p.seconds, p.cache, p.fmt, p.color, pal))
+            .child(chart(drawing, ("perf-chart", device.id()), series, p.seconds, p.cache, p.fmt, p.color, pal))
             .into_any_element(),
         // no minute to draw: still on its way (blocks), or this device has none (and the panel says so)
         None => div()
@@ -407,7 +560,8 @@ fn panel(p: Panel, expanded: bool, s: &PerfState, look: &Look, cx: &mut Context<
                 .child(div().text_2xl().text_color(value_color).child(p.value)),
         )
         .child(body)
-        .when(expanded && !p.details.is_empty(), |el| {
+        .when_some(memory, |el, section| el.child(section))
+        .when(expanded && !(p.details.is_empty() && memory_lines.is_empty()), |el| {
             el.child(
                 h_flex()
                     .flex_wrap()
@@ -415,6 +569,7 @@ fn panel(p: Panel, expanded: bool, s: &PerfState, look: &Look, cx: &mut Context<
                     .gap_y_1()
                     .text_sm()
                     .text_color(pal.text_secondary)
+                    .children(memory_lines)
                     .children(p.details),
             )
         })
@@ -459,8 +614,17 @@ pub fn render(
 
 #[cfg(test)]
 mod tests {
-    use super::{PANEL_WIDTH_PX, RETAINED, decimated, padded};
+    use super::{MemoryChart, PANEL_WIDTH_PX, RETAINED, decimated, padded};
     use crate::history::POINTS;
+
+    #[test]
+    fn a_memory_chart_is_scaled_to_the_total_not_to_the_peak() {
+        let c = MemoryChart::of(vec![1.0e9, 2.0e9, 1.5e9], 16 * 1024 * 1024 * 1024);
+        assert_eq!(c.series.max, 16.0 * 1024.0 * 1024.0 * 1024.0);
+        assert_eq!(c.series.values, vec![1.0e9, 2.0e9, 1.5e9]);
+        assert_eq!((c.series.span, c.series.bucket), (RETAINED, 1));
+        assert_eq!(c.seconds.len(), 3);
+    }
 
     #[test]
     fn scale_tops_are_written_whole() {

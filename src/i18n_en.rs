@@ -333,4 +333,9 @@ pub const EN: &[(&str, &str)] = &[
     ("The rows stay where they are; their numbers keep changing", "The rows stay where they are; their numbers keep changing"),
     ("Freeze all", "Freeze all"),
     ("The numbers and the rows stand still until you press it again", "The numbers and the rows stand still until you press it again"),
+    ("Dedicated GPU memory usage", "Dedicated GPU memory usage"),
+    ("Shared GPU memory usage", "Shared GPU memory usage"),
+    ("GPU memory", "GPU memory"),
+    ("Dedicated memory is full: the GPU is using shared (system) memory, which is much slower", "Dedicated memory is full: the GPU is using shared (system) memory, which is much slower"),
+    ("{used} + {shared} shared", "{used} + {shared} shared"),
 ];

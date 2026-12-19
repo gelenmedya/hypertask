@@ -26,6 +26,7 @@ use crate::motion::spring::{Motion, Spring};
 use crate::motion::springs;
 use crate::palette::search::{Index, ProcAction, Run, ServiceAction};
 use crate::palette::{Palette, PaletteEvent};
+use crate::gpumem::Usage;
 use crate::perf::{self, PerfState};
 use crate::procs::columns::ColumnSet;
 use crate::procs::model::{Sort, SortKey, ViewMode};
@@ -195,6 +196,11 @@ pub struct TaskManager {
     readings: HashMap<Device, Reading>,
     /// The built paths of each device's Performance panel chart.
     panel_caches: HashMap<Device, PathCache>,
+    /// The GPU panel's dedicated and shared memory charts' built paths.
+    memory_caches: [PathCache; 2],
+    /// The graphics memory in use in the latest snapshot, with the totals once the hardware is known: built once per
+    /// sample, for the GPU panel and the strip's GPU tile.
+    gpu_memory: Option<Usage>,
     /// Where the charts' flow stands since the last sample, and how often they are drawn while it goes on.
     flow: Flow,
     chart_mode: ChartMode,
@@ -359,6 +365,8 @@ impl TaskManager {
                     let hw = Arc::new(hw);
                     this.processes.update(cx, |p, cx| p.set_hardware(hw.clone(), cx));
                     this.hardware = Some(hw);
+                    // the totals of the graphics memory come with it
+                    this.refresh_gpu_memory();
                     cx.notify();
                 });
             }
@@ -490,6 +498,8 @@ impl TaskManager {
             hardware: None,
             readings: HashMap::new(),
             panel_caches: HashMap::new(),
+            memory_caches: Default::default(),
+            gpu_memory: None,
             flow: Flow::default(),
             // Settings > Refresh and Animations will choose; until it exists the environment can, to try a mode
             chart_mode: std::env::var("HYPERTASK_CHART_MODE")
@@ -899,7 +909,7 @@ impl TaskManager {
     /// The Performance page with the device's panel open.
     pub fn open_device(&mut self, device: Device, window: &mut Window, cx: &mut Context<Self>) {
         self.expanded = Some(device);
-        self.hour = perf::Hour::of(&self.histories, device);
+        self.hour = perf::Hour::of(&self.histories, device, self.gpu_memory.as_ref());
         self.open(Page::Performance, window, cx);
     }
 
@@ -917,7 +927,7 @@ impl TaskManager {
 
     pub fn toggle_panel(&mut self, device: Device, window: &mut Window, cx: &mut Context<Self>) {
         self.expanded = (self.expanded != Some(device)).then_some(device);
-        self.hour = self.expanded.and_then(|d| perf::Hour::of(&self.histories, d));
+        self.hour = self.expanded.and_then(|d| perf::Hour::of(&self.histories, d, self.gpu_memory.as_ref()));
         // Esc closes the open panel: the page needs the keyboard focus for that
         window.focus(&self.perf_focus, cx);
         cx.notify();
@@ -949,11 +959,17 @@ impl TaskManager {
         body
     }
 
+    /// The graphics memory of the latest snapshot, and the open panel's hour that charts it.
+    fn refresh_gpu_memory(&mut self) {
+        self.gpu_memory = self.last.as_deref().and_then(|s| Usage::of(s, self.hardware.as_deref()));
+        self.hour = self.expanded.and_then(|d| perf::Hour::of(&self.histories, d, self.gpu_memory.as_ref()));
+    }
+
     /// The charts' data from the histories as they stand now; done once per sample.
     fn rebuild_readings(&mut self) {
         let devices = devices(self.last.as_deref());
         self.readings = devices.iter().map(|&d| (d, self.histories.reading(d))).collect();
-        self.hour = self.expanded.and_then(|d| perf::Hour::of(&self.histories, d));
+        self.refresh_gpu_memory();
         // a disk taken out leaves its caches behind otherwise
         self.panel_caches.retain(|d, _| devices.contains(d));
         for &d in &devices {
@@ -1330,6 +1346,7 @@ impl Render for TaskManager {
                             sort: self.view.1,
                             height: strip_h,
                             hot: std::array::from_fn(|i| self.hot[i].on()),
+                            gpu_memory: self.gpu_memory.as_ref(),
                         },
                         &look,
                         cx,
@@ -1355,6 +1372,8 @@ impl Render for TaskManager {
                     readings: &self.readings,
                     drawing,
                     caches: &self.panel_caches,
+                    memory_caches: &self.memory_caches,
+                    gpu_memory: self.gpu_memory.as_ref(),
                     hardware: self.hardware.as_deref(),
                     snap: self.last.as_deref(),
                     expanded: self.expanded,

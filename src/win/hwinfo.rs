@@ -115,6 +115,9 @@ pub struct Memory {
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Gpu {
     pub name: String,
+    /// The adapter's LUID as the "GPU Adapter Memory" counter starts its instance names with it
+    /// ("luid_0x00000000_0x0000d5f1"): how the live memory figures are matched to this adapter.
+    pub luid: String,
     pub dedicated: u64,
     pub shared: u64,
     /// The user-mode driver's version, "31.0.24033.1003".
@@ -365,6 +368,7 @@ fn gpus() -> Vec<Gpu> {
             });
             out.push(Gpu {
                 name,
+                luid: format!("luid_0x{:08x}_0x{:08x}", desc.AdapterLuid.HighPart as u32, desc.AdapterLuid.LowPart),
                 dedicated: desc.DedicatedVideoMemory as u64,
                 shared: desc.SharedSystemMemory as u64,
                 driver,

@@ -95,19 +95,23 @@ pub struct Histories {
     /// Bits per second, received + sent.
     pub net: History,
     pub gpu: History,
-    // The four below are drawn by the Performance rework (core tiles, per-adapter and graphics-memory charts); they
-    // are kept from now on so those charts start with a full minute.
+    // The two below are drawn by the Performance rework (core tiles, per-adapter charts); they are kept from now on
+    // so those charts start with a full minute.
     /// Each logical processor's load, in the order of `DeviceLoad::cores`.
     #[allow(dead_code)]
     pub cores: Vec<History>,
     /// Each network adapter's minute, by the counter's name for it.
     #[allow(dead_code)]
     pub nics: std::collections::HashMap<String, NicHistory>,
-    /// Graphics memory in use, bytes, all adapters together.
-    #[allow(dead_code)]
-    pub gpu_dedicated: History,
-    #[allow(dead_code)]
-    pub gpu_shared: History,
+    /// Each graphics adapter's memory in use, bytes, by the counter's name for it.
+    pub gpu_memory: std::collections::HashMap<String, GpuMemoryHistory>,
+}
+
+/// One graphics adapter's dedicated and shared memory in use, in bytes.
+#[derive(Clone, Debug, Default)]
+pub struct GpuMemoryHistory {
+    pub dedicated: History,
+    pub shared: History,
 }
 
 /// One adapter's received and sent bits per second.
@@ -153,9 +157,15 @@ impl Histories {
         }
         // an adapter taken out leaves the list
         self.nics.retain(|n, _| d.nics.iter().any(|nic| nic.name == *n));
+        for m in &d.gpu_memory {
+            let h = self.gpu_memory.entry(m.adapter.clone()).or_default();
+            h.dedicated.push(m.dedicated as f32);
+            h.shared.push(m.shared as f32);
+        }
+        // an adapter that is gone (a card in an external enclosure unplugged) leaves the list; a pass with no memory
+        // counters at all keeps what there is, as the other lists do
         if !d.gpu_memory.is_empty() {
-            self.gpu_dedicated.push(d.gpu_memory.iter().map(|m| m.dedicated).sum::<u64>() as f32);
-            self.gpu_shared.push(d.gpu_memory.iter().map(|m| m.shared).sum::<u64>() as f32);
+            self.gpu_memory.retain(|a, _| d.gpu_memory.iter().any(|m| m.adapter == *a));
         }
     }
 
@@ -319,13 +329,23 @@ mod tests {
         // bits per second
         assert_eq!(h.nics["Wi-Fi"].rx.last(), Some(800.0));
         assert_eq!(h.nics["Wi-Fi"].tx.last(), Some(400.0));
-        assert_eq!((h.gpu_dedicated.last(), h.gpu_shared.last()), (Some(500.0), Some(6.0)));
+        assert_eq!((h.gpu_memory["a"].dedicated.last(), h.gpu_memory["a"].shared.last()), (Some(300.0), Some(5.0)));
+        assert_eq!((h.gpu_memory["b"].dedicated.last(), h.gpu_memory["b"].shared.last()), (Some(200.0), Some(1.0)));
         // a pass without per-core values keeps the lists; an adapter that is gone leaves
         h.push(&snapshot_with(DeviceLoad { nics: vec![nic("Wi-Fi", 0, 0)], ..Default::default() }));
         assert_eq!(h.cores.len(), 2);
         assert_eq!(h.cores[0].iter().count(), 1);
         assert_eq!(h.nics.len(), 1);
         assert_eq!(h.nics["Wi-Fi"].rx.iter().count(), 2);
+        // an adapter that is gone leaves the memory lists; a pass without memory counters keeps them
+        h.push(&snapshot_with(DeviceLoad {
+            gpu_memory: vec![GpuMemory { adapter: "a".into(), dedicated: 1, shared: 1 }],
+            ..Default::default()
+        }));
+        assert_eq!(h.gpu_memory.len(), 1);
+        assert_eq!(h.gpu_memory["a"].dedicated.iter().count(), 2);
+        h.push(&snapshot_with(DeviceLoad::default()));
+        assert_eq!(h.gpu_memory.len(), 1);
         // a changed core count starts over
         h.push(&snapshot_with(DeviceLoad { cores: vec![core(0, 1.0)], ..Default::default() }));
         assert_eq!(h.cores.len(), 1);
