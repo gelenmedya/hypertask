@@ -333,4 +333,8 @@ pub const EN: &[(&str, &str)] = &[
     ("The rows stay where they are; their numbers keep changing", "The rows stay where they are; their numbers keep changing"),
     ("Freeze all", "Freeze all"),
     ("The numbers and the rows stand still until you press it again", "The numbers and the rows stand still until you press it again"),
+    ("Chart size", "Chart size"),
+    ("Small", "Small"),
+    ("Medium", "Medium"),
+    ("Large", "Large"),
 ];

@@ -53,6 +53,9 @@ pub struct State {
     pub inspector_width: Option<f32>,
     /// The Processes table's columns by their saved names, in order (`procs::columns`).
     pub columns: Option<Vec<String>>,
+    /// Each Performance card's chart size (`perf::ChartSize::key`) by its device (`Device::key`); a card not named
+    /// has the usual (medium) size.
+    pub chart_sizes: Option<std::collections::BTreeMap<String, String>>,
 }
 
 impl State {
@@ -80,6 +83,7 @@ impl State {
             inspector_open: field(map, "inspector_open"),
             inspector_width: field(map, "inspector_width"),
             columns: field(map, "columns"),
+            chart_sizes: field(map, "chart_sizes"),
         }
     }
 
@@ -175,6 +179,7 @@ mod tests {
             inspector_open: true,
             inspector_width: Some(412.5),
             columns: Some(vec!["name".into(), "cpu".into(), "threads".into()]),
+            chart_sizes: Some([("cpu".to_string(), "large".to_string())].into_iter().collect()),
         };
         assert_eq!(State::parse(&s.to_json()), s);
     }
@@ -298,5 +303,29 @@ mod tests {
         assert_eq!((r.w, r.h), (MIN_WIDTH, MIN_HEIGHT));
         assert_eq!(fit(&window(f32::NAN, 0., 800., 600.), &screen()), None);
         assert_eq!(fit(&window(0., 0., 1.0e9, 600.), &screen()), None);
+    }
+
+    #[test]
+    fn chart_sizes_are_kept_per_card_and_an_old_or_odd_file_gives_medium() {
+        use crate::perf::ChartSize;
+        // as the window reads them: a card never chosen, or a name it does not know, is medium
+        let size = |s: &State, card: &str| {
+            s.chart_sizes.as_ref().and_then(|m| m.get(card)).and_then(|k| ChartSize::from_key(k)).unwrap_or_default()
+        };
+        let mut sizes = std::collections::BTreeMap::new();
+        sizes.insert("cpu".to_string(), ChartSize::Large.key().to_string());
+        sizes.insert("disk1".to_string(), ChartSize::Small.key().to_string());
+        let kept = State::parse(&State { chart_sizes: Some(sizes), ..State::default() }.to_json());
+        assert_eq!(size(&kept, "cpu"), ChartSize::Large);
+        assert_eq!(size(&kept, "disk1"), ChartSize::Small);
+        assert_eq!(size(&kept, "gpu"), ChartSize::Medium, "a card not named is medium");
+        // a file written before the field existed
+        let old = State::parse(r#"{"page": "performance", "rail_collapsed": true}"#);
+        assert_eq!((old.chart_sizes.clone(), size(&old, "cpu"), old.page.as_deref()), (None, ChartSize::Medium, Some("performance")));
+        // a size from some other version, and a value of the wrong type: medium, the rest kept
+        let odd = State::parse(r#"{"chart_sizes": {"cpu": "huge", "memory": "small"}, "page": "services"}"#);
+        assert_eq!((size(&odd, "cpu"), size(&odd, "memory"), odd.page.as_deref()), (ChartSize::Medium, ChartSize::Small, Some("services")));
+        let bad = State::parse(r#"{"chart_sizes": ["cpu"], "page": "services"}"#);
+        assert_eq!((bad.chart_sizes, bad.page.as_deref()), (None, Some("services")));
     }
 }

@@ -50,6 +50,19 @@ pub fn card_gpu() -> &'static str {
 pub fn no_data() -> &'static str {
     t!("No data")
 }
+/// The header of a card's right-click menu, and its three sizes.
+pub fn chart_size() -> &'static str {
+    t!("Chart size")
+}
+pub fn chart_small() -> &'static str {
+    t!("Small")
+}
+pub fn chart_medium() -> &'static str {
+    t!("Medium")
+}
+pub fn chart_large() -> &'static str {
+    t!("Large")
+}
 pub fn cpu_frequency() -> &'static str {
     t!("Speed")
 }

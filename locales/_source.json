@@ -1984,5 +1984,29 @@
   "key": "The numbers and the rows stand still until you press it again",
   "tr": "The numbers and the rows stand still until you press it again",
   "en": "The numbers and the rows stand still until you press it again"
+ },
+ {
+  "id": "ae578b20",
+  "key": "Chart size",
+  "tr": "Chart size",
+  "en": "Chart size"
+ },
+ {
+  "id": "4880662c",
+  "key": "Small",
+  "tr": "Small",
+  "en": "Small"
+ },
+ {
+  "id": "09be5f96",
+  "key": "Medium",
+  "tr": "Medium",
+  "en": "Medium"
+ },
+ {
+  "id": "f18b9f54",
+  "key": "Large",
+  "tr": "Large",
+  "en": "Large"
  }
 ]

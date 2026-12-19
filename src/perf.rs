@@ -5,6 +5,7 @@ use std::collections::HashMap;
 use std::sync::Arc;
 
 use gpui_kit::component::chart::AreaChart;
+use gpui_kit::component::menu::{ContextMenuExt as _, PopupMenuItem};
 use gpui_kit::component::{h_flex, v_flex};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
@@ -43,6 +44,72 @@ pub struct PerfState<'a> {
     pub sheen: Option<f32>,
     /// The opened panel's hour, built once per sample by `Hour::of`.
     pub hour: Option<&'a Hour>,
+    /// Each card's chart size by its device's key (`Device::key`); a card not in it is medium.
+    pub sizes: &'a HashMap<String, ChartSize>,
+}
+
+/// How big a card's chart is, chosen per card by a right click on it and kept in the state file. Medium is the size
+/// the cards always had.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum ChartSize {
+    Small,
+    #[default]
+    Medium,
+    Large,
+}
+
+impl ChartSize {
+    pub const ALL: [ChartSize; 3] = [ChartSize::Small, ChartSize::Medium, ChartSize::Large];
+
+    /// The name the state file uses, which stays when the label is translated.
+    pub fn key(self) -> &'static str {
+        match self {
+            ChartSize::Small => "small",
+            ChartSize::Medium => "medium",
+            ChartSize::Large => "large",
+        }
+    }
+
+    pub fn from_key(key: &str) -> Option<ChartSize> {
+        ChartSize::ALL.into_iter().find(|s| s.key() == key)
+    }
+
+    pub fn label(self) -> &'static str {
+        match self {
+            ChartSize::Small => text::chart_small(),
+            ChartSize::Medium => text::chart_medium(),
+            ChartSize::Large => text::chart_large(),
+        }
+    }
+
+    /// The chart's height in a closed card and in an opened one, pixels. Medium is 120 and 200, as always.
+    pub fn chart_height(self, open: bool) -> f32 {
+        match (self, open) {
+            (ChartSize::Small, false) => 56.,
+            (ChartSize::Medium, false) => 120.,
+            (ChartSize::Large, false) => 220.,
+            (ChartSize::Small | ChartSize::Medium, true) => 200.,
+            (ChartSize::Large, true) => 320.,
+        }
+    }
+
+    /// The share of the row a closed card starts from: three small cards, two medium or one large fill a row. Every
+    /// card grows to fill what its row leaves, so a row never ends in a hole.
+    pub fn basis(self) -> f32 {
+        match self {
+            ChartSize::Small => 1. / 3.,
+            ChartSize::Medium => 0.5,
+            ChartSize::Large => 1.,
+        }
+    }
+
+    /// The narrowest a closed card may be before it goes to the next row: a small card's label and figure still fit.
+    pub fn min_width(self) -> f32 {
+        match self {
+            ChartSize::Small => 190.,
+            ChartSize::Medium | ChartSize::Large => 0.,
+        }
+    }
 }
 
 /// An opened panel's retained hour (issue 10 of the chart history): the line thinned to the chart's width, each drawn
@@ -351,7 +418,7 @@ fn chart(
         .into_any_element()
 }
 
-fn panel(p: Panel, expanded: bool, s: &PerfState, look: &Look, cx: &mut Context<TaskManager>) -> AnyElement {
+fn panel(p: Panel, expanded: bool, size: ChartSize, s: &PerfState, look: &Look, cx: &mut Context<TaskManager>) -> AnyElement {
     let (drawing, first, sheen) = (s.drawing.clone(), &s.first_data, s.sheen);
     let pal = &look.palette;
     let device = p.device;
@@ -361,14 +428,15 @@ fn panel(p: Panel, expanded: bool, s: &PerfState, look: &Look, cx: &mut Context<
     } else {
         pal.text_tertiary
     };
+    let height = size.chart_height(expanded);
     let body = match p.chart {
         Some(series) => div()
-            .h(px(if expanded { 200. } else { 120. }))
+            .h(px(height))
             .child(chart(drawing, device, series, p.seconds, p.cache, p.fmt, p.color, pal))
             .into_any_element(),
         // no minute to draw: still on its way (blocks), or this device has none (and the panel says so)
         None => div()
-            .h(px(if expanded { 200. } else { 120. }))
+            .h(px(height))
             .child(match first {
                 Body::Skeleton => crate::skeleton::plate(pal, sheen),
                 Body::Blank => div().size_full().into_any_element(),
@@ -379,6 +447,7 @@ fn panel(p: Panel, expanded: bool, s: &PerfState, look: &Look, cx: &mut Context<
     };
     v_flex()
         .id(("perf-panel", device.id()))
+        .h_full()
         .gap_2()
         .p_3()
         .rounded_lg()
@@ -404,7 +473,14 @@ fn panel(p: Panel, expanded: bool, s: &PerfState, look: &Look, cx: &mut Context<
                             el.child(div().text_sm().text_color(pal.text).truncate().child(name))
                         }),
                 )
-                .child(div().text_2xl().text_color(value_color).child(p.value)),
+                .child(
+                    div()
+                        .flex_none()
+                        .when(size == ChartSize::Small, |el| el.text_xl())
+                        .when(size != ChartSize::Small, |el| el.text_2xl())
+                        .text_color(value_color)
+                        .child(p.value),
+                ),
         )
         .child(body)
         .when(expanded && !p.details.is_empty(), |el| {
@@ -419,6 +495,18 @@ fn panel(p: Panel, expanded: bool, s: &PerfState, look: &Look, cx: &mut Context<
             )
         })
         .on_click(cx.listener(move |this, _, window, cx| this.toggle_panel(device, window, cx)))
+        // a right click chooses the chart's size, for this card only
+        .context_menu({
+            let this = cx.entity().downgrade();
+            move |menu, _, _| {
+                ChartSize::ALL.iter().fold(menu.label(text::chart_size()), |menu, &choice| {
+                    let this = this.clone();
+                    menu.item(PopupMenuItem::new(choice.label()).checked(choice == size).on_click(move |_, _, cx| {
+                        let _ = this.update(cx, |t, cx| t.set_chart_size(device, choice, cx));
+                    }))
+                })
+            }
+        })
         .into_any_element()
 }
 
@@ -430,18 +518,21 @@ pub fn render(
 ) -> AnyElement {
     let expanded = s.expanded;
     let panels = panels(&s, look);
-    // two columns; the GPU panel, last, takes the whole row when it would be alone in it, and an open panel does
-    let odd = panels.len() % 2 == 1;
+    // Each card starts from its size's share of the row (two medium cards a row, as always) and grows into what its
+    // row leaves: the GPU card, last and alone in its row, takes the whole of it, as it always did, and a row of
+    // mixed sizes never ends in a hole. An open panel takes the whole row.
     let items = panels
         .into_iter()
         .map(|p| {
             let open = expanded == Some(p.device);
-            // two columns; the GPU panel and an open panel take the whole row
-            let full = open || (p.device == Device::Gpu && odd);
+            let size = s.sizes.get(&p.device.key()).copied().unwrap_or_default();
+            let basis = if open { 1.0 } else { size.basis() };
             div()
                 .p_1()
-                .w(relative(if full { 1.0 } else { 0.5 }))
-                .child(panel(p, open, &s, look, cx))
+                .flex_basis(relative(basis))
+                .flex_grow(1.)
+                .min_w(px(if open { 0. } else { size.min_width() }))
+                .child(panel(p, open, size, &s, look, cx))
                 .into_any_element()
         })
         .collect::<Vec<_>>();
@@ -453,7 +544,8 @@ pub fn render(
         .size_full()
         .overflow_y_scroll()
         .p_2()
-        .child(h_flex().flex_wrap().items_start().children(items))
+        // the cards of a row are as tall as its tallest, so a small card beside a medium one ends where it does
+        .child(h_flex().flex_wrap().items_stretch().children(items))
         .into_any_element()
 }
 
@@ -461,6 +553,25 @@ pub fn render(
 mod tests {
     use super::{PANEL_WIDTH_PX, RETAINED, decimated, padded};
     use crate::history::POINTS;
+
+    #[test]
+    fn chart_sizes_read_back_and_medium_is_the_old_size() {
+        use super::ChartSize;
+        for s in ChartSize::ALL {
+            assert_eq!(ChartSize::from_key(s.key()), Some(s));
+        }
+        assert_eq!(ChartSize::from_key("huge"), None);
+        assert_eq!(ChartSize::default(), ChartSize::Medium);
+        // the cards as they always were: 120 px closed, 200 px open, two a row
+        assert_eq!((ChartSize::Medium.chart_height(false), ChartSize::Medium.chart_height(true)), (120., 200.));
+        assert_eq!(ChartSize::Medium.basis(), 0.5);
+        // each size is bigger than the one before it, closed and open
+        for w in ChartSize::ALL.windows(2) {
+            assert!(w[0].chart_height(false) < w[1].chart_height(false));
+            assert!(w[0].chart_height(true) <= w[1].chart_height(true));
+            assert!(w[0].basis() < w[1].basis());
+        }
+    }
 
     #[test]
     fn scale_tops_are_written_whole() {
