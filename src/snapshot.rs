@@ -33,6 +33,8 @@ pub struct ProcInfo {
     pub memory: u64,
     /// Bytes read + written per second over the last interval, through files, devices and pipes: not only the disk.
     pub io_bps: u64,
+    /// Disk bytes read + written per second from ETW; `None` unelevated.
+    pub disk_bps: Option<u64>,
     /// The process's busiest GPU engine, 0..=100.
     pub gpu: f32,
     /// Bits per second sent + received; `None` unelevated, where Windows doesn't let them be counted.
@@ -93,6 +95,8 @@ pub struct Snapshot {
     pub handles: u32,
     /// Per-process network traffic is being counted (Task Manager runs as administrator).
     pub net_per_process: bool,
+    /// Per-process disk I/O is being counted via ETW (Task Manager runs as administrator).
+    pub disk_per_process: bool,
     /// Whole-machine CPU load, 0..=100.
     pub cpu_total: f32,
     pub mem_used: u64,

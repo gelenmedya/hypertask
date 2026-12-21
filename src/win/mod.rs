@@ -3,6 +3,7 @@
 
 pub mod appinfo;
 pub mod connections;
+pub mod disketw;
 pub mod elevate;
 pub mod filelock;
 pub mod hwinfo;

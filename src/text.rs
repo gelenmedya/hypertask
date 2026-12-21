@@ -290,6 +290,9 @@ pub fn col_memory() -> &'static str {
 pub fn col_io() -> &'static str {
     t!("I/O")
 }
+pub fn col_disk() -> &'static str {
+    t!("Disk")
+}
 /// The I/O column's header tooltip: the counters Windows keeps per process are not disk-only.
 pub fn col_io_tooltip() -> &'static str {
     t!("Reads and writes per second through files, devices and pipes: not only the disk")
@@ -303,6 +306,10 @@ pub fn leak_tooltip(kind: crate::snapshot::LeakKind) -> &'static str {
         LeakKind::Children => t!("Possible leak: many child processes"),
         LeakKind::Orphans => t!("Possible leak: idle leftovers"),
     }
+}
+/// The I/O column's header tooltip when elevated ETW disk counters are active.
+pub fn col_disk_io_tooltip() -> &'static str {
+    t!("Disk read and write bytes per second per process (buffered writes flushed by the cache appear under System)")
 }
 pub fn col_gpu() -> &'static str {
     t!("GPU")

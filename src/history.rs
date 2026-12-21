@@ -288,6 +288,7 @@ mod tests {
             threads: 0,
             handles: 0,
             net_per_process: false,
+            disk_per_process: false,
             cpu_total: 0.0,
             mem_used: 0,
             mem_total: 0,

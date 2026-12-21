@@ -162,10 +162,22 @@
   "en": "I/O"
  },
  {
+  "id": "aeba40c4",
+  "key": "Disk",
+  "tr": "Disk",
+  "en": "Disk"
+ },
+ {
   "id": "b8ba4df4",
   "key": "Reads and writes per second through files, devices and pipes: not only the disk",
   "tr": "Reads and writes per second through files, devices and pipes: not only the disk",
   "en": "Reads and writes per second through files, devices and pipes: not only the disk"
+ },
+ {
+  "id": "43a9d35d",
+  "key": "Disk read and write bytes per second per process (buffered writes flushed by the cache appear under System)",
+  "tr": "Disk read and write bytes per second per process (buffered writes flushed by the cache appear under System)",
+  "en": "Disk read and write bytes per second per process (buffered writes flushed by the cache appear under System)"
  },
  {
   "id": "14ffc1f7",
