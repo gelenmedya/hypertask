@@ -4,7 +4,7 @@
 //! the name in from the collector's snapshot when it can). Read-only: closing a connection needs
 //! administrator rights and is not offered.
 //!
-//! The page is Argus's, as the pull request says. This module is written from the IP Helper documentation:
+//! The page's idea follows Argus's connections page; the code here is written from the IP Helper documentation:
 //! `GetExtendedTcpTable` and `GetExtendedUdpTable` with the `*_OWNER_PID` variants return a table that
 //! starts with a `DWORD` row count followed by the rows, and the row structs are the ones the SDK declares
 //! (`MIB_TCPROW_OWNER_PID`, `MIB_TCP6ROW_OWNER_PID`, `MIB_UDPROW_OWNER_PID`, `MIB_UDP6ROW_OWNER_PID`). The
