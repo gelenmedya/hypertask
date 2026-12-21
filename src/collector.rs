@@ -197,10 +197,6 @@ impl Collector {
                 && netetw::start()
                     .map_err(|e| log::warn!("per-process network traffic: {e}"))
                     .is_ok(),
-            disk: elevated
-                && disketw::start()
-                    .map_err(|e| log::warn!("per-process disk I/O: {e}"))
-                    .is_ok(),
             background_need: false,
             rules: crate::rules::RuleBook::new(crate::rules::saved().unwrap_or_else(crate::rules::loaded)),
             rules_rx,

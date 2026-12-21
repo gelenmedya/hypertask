@@ -561,10 +561,10 @@ impl TableDelegate for ProcTable {
         let net_counted = self.snap.as_ref().is_some_and(|s| s.net_per_process);
         let disk_counted = self.snap.as_ref().is_some_and(|s| s.disk_per_process);
         let (text, muted) = (self.palette.text, self.palette.text_secondary);
-        let title = if def.sort == Some(SortKey::Io) && disk_counted {
+        let title = if c.sort() == SortKey::Io && disk_counted {
             text::col_disk()
         } else {
-            (def.title)()
+            c.title()
         };
         div()
             .id(c.key())
@@ -935,6 +935,7 @@ mod tests {
             cpu,
             memory: 0,
             io_bps: 0,
+            disk_bps: None,
             gpu: 0.0,
             net_bps: None,
             io_read_bps: 0,
@@ -956,6 +957,7 @@ mod tests {
             threads: 0,
             handles: 0,
             net_per_process: false,
+            disk_per_process: false,
             cpu_total: 0.0,
             mem_used: 0,
             mem_total: 0,
