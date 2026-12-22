@@ -37,13 +37,13 @@ pub fn init(arg: Option<&str>) {
 }
 
 /// The locale file for a language tag: the exact tag ("pt-BR"), then the language alone ("ru" for "ru-RU"). `None` is
-/// English. Turkish has no file: its texts are still the English keys. Chinese has two scripts: a tag like
+/// English. Chinese has two scripts: a tag like
 /// "zh-TW" (Windows' for Traditional Chinese) picks "zh-Hant", the rest ("zh-CN", "zh-Hans") "zh-Hans", as
 /// rustyfiles' own `match_tag` does, since it starts this add-on with its locale code ("zh-Hans"/"zh-Hant").
 fn match_tag(tag: &str) -> Option<&'static str> {
     let lower = tag.to_ascii_lowercase();
     let lang = lower.split(['-', '_']).next().unwrap_or("");
-    if lang == "en" || lang == "tr" {
+    if lang == "en" {
         return None;
     }
     let pick = |code: &str| LOCALES.iter().find(|l| l.0.eq_ignore_ascii_case(code)).map(|l| l.0);
@@ -214,7 +214,7 @@ mod tests {
         assert_eq!(match_tag("vi-VN"), Some("vi-VN"));
         assert_eq!(match_tag("vi"), Some("vi-VN"));
         assert_eq!(match_tag("en-US"), None);
-        assert_eq!(match_tag("tr"), None);
+        assert_eq!(match_tag("tr"), Some("tr-TR"));
         assert_eq!(match_tag("xx-YY"), None);
         assert!(uses_decimal_comma("ru-RU") && !uses_decimal_comma("en-GB"));
         assert!(uses_decimal_comma("vi-VN"));
