@@ -2362,5 +2362,29 @@
   "key": "{h} h",
   "tr": "{h} h",
   "en": "{h} h"
+ },
+ {
+  "id": "a05ebdad",
+  "key": "Camera and microphone",
+  "tr": "Camera and microphone",
+  "en": "Camera and microphone"
+ },
+ {
+  "id": "e74c7b6e",
+  "key": "Camera",
+  "tr": "Camera",
+  "en": "Camera"
+ },
+ {
+  "id": "c7f41969",
+  "key": "Microphone",
+  "tr": "Microphone",
+  "en": "Microphone"
+ },
+ {
+  "id": "7937da42",
+  "key": "Not in use",
+  "tr": "Not in use",
+  "en": "Not in use"
  }
 ]
