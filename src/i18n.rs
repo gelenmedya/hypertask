@@ -213,11 +213,14 @@ mod tests {
         assert_eq!(match_tag("ru"), Some("ru-RU"));
         assert_eq!(match_tag("vi-VN"), Some("vi-VN"));
         assert_eq!(match_tag("vi"), Some("vi-VN"));
+        assert_eq!(match_tag("ko-KR"), Some("ko-KR"));
+        assert_eq!(match_tag("ko"), Some("ko-KR"));
         assert_eq!(match_tag("en-US"), None);
         assert_eq!(match_tag("tr"), Some("tr-TR"));
         assert_eq!(match_tag("xx-YY"), None);
         assert!(uses_decimal_comma("ru-RU") && !uses_decimal_comma("en-GB"));
         assert!(uses_decimal_comma("vi-VN"));
+        assert!(!uses_decimal_comma("ko-KR"));
     }
 
     #[test]
