@@ -655,10 +655,11 @@ impl ProcessesView {
         }
         .into();
         let this = cx.entity().downgrade();
-        window.open_alert_dialog(cx, move |alert, _, _| {
+        window.open_alert_dialog(cx, move |alert, _, cx| {
             let this = this.clone();
             let targets = targets.clone();
             alert
+                .bg(cx.theme().popover)
                 .title(title.clone())
                 .description(text::unsaved_data_lost())
                 .show_cancel(true)
