@@ -11,6 +11,9 @@ use crate::snapshot::Snapshot;
 
 /// One minute at one snapshot a second: what the sidebar cards and the collapsed panels chart.
 pub const POINTS: usize = 60;
+/// What a flowing minute chart is given: one second more than it spans. Until the line has moved its step, that second
+/// covers the left edge, which otherwise stood empty for a moment after every sample (65).
+pub const DRAWN: usize = POINTS + 1;
 /// How many seconds of history are kept in memory: an hour per device (3600 `f32`, already nothing).
 pub const RETAINED: usize = 60 * 60;
 
@@ -198,7 +201,7 @@ impl Histories {
         let (h, fmt, top) = self.scaled(device, |h| h.last_n_max(POINTS));
         Reading {
             value: h.last().map_or_else(|| crate::text::NO_VALUE.into(), fmt),
-            chart: h.last().is_some().then(|| Arc::new(Series { values: h.last_n(POINTS), max: top, span: POINTS, bucket: 1 })),
+            chart: h.last().is_some().then(|| Arc::new(Series { values: h.last_n(DRAWN), max: top, span: POINTS, bucket: 1 })),
             fmt,
         }
     }
@@ -237,8 +240,9 @@ mod tests {
         }
         let r = hs.reading(Device::Cpu);
         let minute = r.chart.unwrap().values.clone();
-        assert_eq!(minute.len(), POINTS);
-        assert_eq!(minute[0], 30.0);
+        // the minute, and the second that is just leaving on the left
+        assert_eq!(minute.len(), DRAWN);
+        assert_eq!(minute[0], 29.0);
         let (hour, _) = hs.hour(Device::Cpu).unwrap();
         assert_eq!(hour.len(), 90);
         assert_eq!(hour[0], 0.0);

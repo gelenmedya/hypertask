@@ -140,9 +140,10 @@ pub struct MemoryChart {
     pub seconds: Arc<Vec<f32>>,
 }
 
-// A few seconds squeezed against an empty hour look frozen (#51).
+// A few seconds squeezed against an empty hour look frozen (#51). The oldest second is left of the span: it covers the
+// left edge while the line moves its step, as in the minute charts (`history::DRAWN`).
 pub(crate) fn focused_span(samples: usize) -> usize {
-    samples.clamp(crate::history::POINTS, RETAINED)
+    samples.saturating_sub(1).clamp(crate::history::POINTS, RETAINED)
 }
 
 impl MemoryChart {
@@ -758,7 +759,7 @@ mod tests {
             history.cpu.push((i % 100) as f32);
             if [1, POINTS, 90, RETAINED + 1].contains(&i) {
                 let hour = super::Hour::of(&history, super::Device::Cpu, None).unwrap();
-                assert_eq!(hour.series.unwrap().span, i.clamp(POINTS, RETAINED));
+                assert_eq!(hour.series.unwrap().span, i.min(RETAINED).saturating_sub(1).max(POINTS));
                 assert_eq!(hour.seconds.unwrap().last(), Some(&((i % 100) as f32)));
             }
         }
