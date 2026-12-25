@@ -46,7 +46,7 @@ use crate::win::process::{
 crate::actions!(
     hypertask,
     [
-        EndTask, EndTree, RestartExplorer, OpenLocation, Efficiency, SearchOnline, Properties, SelectAll, ExtendUp,
+        DeleteProcess, EndTask, EndTree, RestartExplorer, OpenLocation, Efficiency, SearchOnline, Properties, SelectAll, ExtendUp,
         ExtendDown, PriorityIdle, PriorityBelowNormal, PriorityNormal, PriorityAboveNormal, PriorityHigh,
         OpenInspector, CopyName, CopyDetails, RuleEfficiency, FileLockers,
     ]
@@ -55,13 +55,12 @@ crate::actions!(
 const CONTEXT: &str = "Processes";
 /// The longest wait between two frames of the rows' movement.
 const FRAME: std::time::Duration = std::time::Duration::from_micros(16_667);
-/// Delete ends the selected process, but never while a text field has the keyboard: there it deletes a letter. (A
-/// field's own Delete binding is deeper and would take the key first; this makes sure of it.)
+/// Delete belongs to the editor while a text field has the keyboard.
 pub const DELETE_CONTEXT: &str = "Processes && !Input";
 
 pub fn bind_keys(cx: &mut App) {
     cx.bind_keys([
-        KeyBinding::new("delete", EndTask, Some(DELETE_CONTEXT)),
+        KeyBinding::new("delete", DeleteProcess, Some(DELETE_CONTEXT)),
         // the same rule as Delete: in the search box these keys belong to the text
         KeyBinding::new("ctrl-a", SelectAll, Some(DELETE_CONTEXT)),
         KeyBinding::new("shift-up", ExtendUp, Some(DELETE_CONTEXT)),
@@ -595,6 +594,15 @@ impl ProcessesView {
         Some((d.snap.clone()?, keys, name))
     }
 
+    fn delete_process(&mut self, _: &DeleteProcess, window: &mut Window, cx: &mut Context<Self>) {
+        let d = self.table.read(cx).delegate();
+        let Some(snap) = d.snap.clone() else { return };
+        let keys = d.delete_targets(window);
+        let Some(first) = keys.first() else { return };
+        let Some(row) = d.rows.iter().find(|r| &r.key == first) else { return };
+        self.end_picked((snap, keys, row.name.clone()), false, true, window, cx);
+    }
+
     fn end_task(&mut self, _: &EndTask, window: &mut Window, cx: &mut Context<Self>) {
         self.confirm_end(false, window, cx);
     }
@@ -631,9 +639,12 @@ impl ProcessesView {
     }
 
     pub(crate) fn confirm_end(&mut self, tree: bool, window: &mut Window, cx: &mut Context<Self>) {
-        let Some((snap, keys, name)) = self.picked(cx) else {
-            return;
-        };
+        let Some(picked) = self.picked(cx) else { return };
+        self.end_picked(picked, tree, !self.skip_end_confirm, window, cx);
+    }
+
+    fn end_picked(&mut self, (snap, keys, name): (Arc<Snapshot>, Vec<RowKey>, String), tree: bool,
+        confirm: bool, window: &mut Window, cx: &mut Context<Self>) {
         let targets = batch_targets(&snap, &keys, tree);
         if targets.is_empty() {
             let note = if keys.len() == 1 { text::already_ended(&name) } else { text::already_ended_all().into() };
@@ -641,7 +652,7 @@ impl ProcessesView {
             return;
         }
         let batch = keys.len() > 1;
-        if self.skip_end_confirm {
+        if !confirm {
             self.end(targets, batch, window, cx);
             return;
         }
@@ -1219,6 +1230,7 @@ impl Render for ProcessesView {
             .size_full()
             .key_context(CONTEXT)
             .track_focus(&self.focus)
+            .on_action(cx.listener(Self::delete_process))
             .on_action(cx.listener(Self::end_task))
             .on_action(cx.listener(Self::end_tree))
             .on_action(cx.listener(Self::restart_explorer))

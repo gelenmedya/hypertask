@@ -1,6 +1,8 @@
 //! The process table: a `TableDelegate` over the rows built from the latest snapshot.
 
+use std::cell::RefCell;
 use std::collections::HashMap;
+use std::rc::Rc;
 use std::ops::Range;
 use std::sync::Arc;
 use std::time::Instant;
@@ -89,6 +91,7 @@ pub struct ProcTable {
     pub anim: Animator,
     /// Where the pointer is and since when: a refresh that would reorder the rows waits while it is busy on them.
     pointer: Pointer,
+    row_hits: Rc<RefCell<HashMap<usize, (RowKey, Hitbox)>>>,
     /// The order of the rows is held (a refresh would have reordered them under the pointer): the numbers update, the
     /// ranks do not.
     pub held: bool,
@@ -120,6 +123,7 @@ impl ProcTable {
             sparklines: sparklines_wanted(),
             anim: Animator::default(),
             pointer: Pointer::default(),
+            row_hits: Default::default(),
             held: false,
             order_frozen: false,
             visible: 0..0,
@@ -255,6 +259,31 @@ impl ProcTable {
 
     pub fn pointer_stirred(&mut self) {
         self.pointer.at = Instant::now();
+    }
+
+    // A wheel turn or a sort can put a different row under a stationary pointer. Test the painted
+    // frame at keypress, including its clipping and overlays, rather than the last mouse move.
+    pub fn delete_targets(&self, window: &Window) -> Vec<RowKey> {
+        let hits = self.row_hits.borrow();
+        let point = window.mouse_position();
+        let mut under = hits.iter().filter(|(_, (_, hit))| {
+            window.is_window_hovered() && hit.bounds.contains(&point) && hit.is_hovered_at(point, window)
+        });
+        let hit = under.next().map(|(&ix, (key, _))| (ix, key));
+        if under.next().is_some() {
+            return Vec::new(); // Rows crossing during a sort are ambiguous.
+        }
+        self.delete_keys(hit)
+    }
+
+    fn delete_keys(&self, hit: Option<(usize, &RowKey)>) -> Vec<RowKey> {
+        match hit {
+            Some((ix, key)) if !matches!(key, RowKey::Section(_)) => {
+                self.rows.get(ix).filter(|r| &r.key == key && !self.anim.is_leaving(key))
+                    .map(|r| r.key.clone()).into_iter().collect()
+            }
+            _ => self.selection.members(self.rows.iter().map(|r| &r.key)).cloned().collect(),
+        }
     }
 
     /// The one selected row, when exactly one is: what Open file location, Search online and Properties act on.
@@ -613,6 +642,13 @@ impl TableDelegate for ProcTable {
         let accent = self.palette.accent;
         div()
             .id(("row", row_ix))
+            .when_some(key.cloned(), |el, key| {
+                let hits = self.row_hits.clone();
+                el.child(canvas(move |bounds, window, _| {
+                    let hit = window.insert_hitbox(bounds, HitboxBehavior::Normal);
+                    hits.borrow_mut().insert(row_ix, (key, hit));
+                }, |_, _, _, _| {}).absolute().inset_0())
+            })
             .when(picked, |el| el.bg(wash))
             .when(off != 0.0, |el| el.relative().top(px(off)))
             .when_some(entering, |el, (opacity, wash)| {
@@ -818,6 +854,7 @@ impl TableDelegate for ProcTable {
     }
 
     fn visible_rows_changed(&mut self, visible: Range<usize>, _: &mut Window, _: &mut Context<TableState<Self>>) {
+        self.row_hits.borrow_mut().retain(|ix, _| visible.contains(ix));
         self.visible = visible;
     }
 
@@ -983,6 +1020,31 @@ mod tests {
 
     fn pids(t: &ProcTable) -> Vec<u32> {
         t.rows.iter().map(|r| r.pid.unwrap()).collect()
+    }
+
+    #[test]
+    fn delete_prefers_the_displayed_process_without_changing_selection() {
+        let mut t = table();
+        feed(&mut t, vec![p(1, 2.), p(2, 1.)], Cause::Reset);
+        assert_eq!(t.delete_keys(Some((1, &key(2)))), vec![key(2)]);
+        t.click(0, false, false);
+        assert_eq!(t.delete_keys(Some((1, &key(2)))), vec![key(2)]);
+        assert_eq!(t.delete_keys(None), vec![key(1)]);
+        t.select_all();
+        assert_eq!(t.delete_keys(Some((0, &key(1)))), vec![key(1)]);
+        assert_eq!(t.delete_keys(None), vec![key(1), key(2)]);
+    }
+
+    #[test]
+    fn a_stale_hit_never_targets_a_replacement_or_the_selection() {
+        let mut t = table();
+        feed(&mut t, vec![p(1, 2.), p(2, 1.)], Cause::Reset);
+        t.click(0, false, false);
+        feed(&mut t, vec![p(1, 1.), p(2, 2.)], Cause::Sort);
+        assert!(t.delete_keys(Some((1, &key(2)))).is_empty());
+        feed(&mut t, vec![ProcInfo { start_time: 99, ..p(2, 2.) }, p(1, 1.)], Cause::Reset);
+        assert!(t.delete_keys(Some((0, &key(2)))).is_empty());
+        assert!(t.delete_keys(Some((3, &key(2)))).is_empty());
     }
 
     /// The pointer rests over the table, and has moved just now.
