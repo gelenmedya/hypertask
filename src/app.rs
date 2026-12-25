@@ -1532,6 +1532,7 @@ impl Render for TaskManager {
             // built only while open: a hidden page does no work
             Page::Performance => perf::render(
                 PerfState {
+                    window_width: f32::from(window.viewport_size().width),
                     readings: &self.readings,
                     drawing,
                     caches: &self.panel_caches,
