@@ -1731,7 +1731,7 @@
   "id": "d2f896e2",
   "key": "needs a driver, not read",
   "tr": "needs a driver, not read",
-  "en": "needs a driver, not read"
+  "en": "Not supported"
  },
  {
   "id": "2bc4ae35",
@@ -1761,7 +1761,7 @@
   "id": "28e5de0b",
   "key": "HyperTask never installs a driver, so these are left unread rather than guessed.",
   "tr": "HyperTask never installs a driver, so these are left unread rather than guessed.",
-  "en": "HyperTask never installs a driver, so these are left unread rather than guessed."
+  "en": "HyperTask has no driver support for these readings. Installing a driver will not enable them here."
  },
  {
   "id": "c1764459",
