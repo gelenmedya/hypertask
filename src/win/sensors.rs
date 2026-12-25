@@ -8,7 +8,7 @@ use windows::Wdk::Graphics::Direct3D::{
     D3DKMT_ADAPTER_PERFDATA, D3DKMT_CLOSEADAPTER, D3DKMT_OPENADAPTERFROMLUID, D3DKMT_QUERYADAPTERINFO,
     D3DKMTCloseAdapter, D3DKMTOpenAdapterFromLuid, D3DKMTQueryAdapterInfo, KMTQAITYPE_ADAPTERPERFDATA,
 };
-use windows::Win32::Foundation::{ERROR_NO_MORE_ITEMS, ERROR_SUCCESS};
+use windows::Win32::Foundation::{ERROR_MORE_DATA, ERROR_SUCCESS};
 use windows::Win32::Graphics::Dxgi::{CreateDXGIFactory1, DXGI_ADAPTER_FLAG_SOFTWARE, IDXGIFactory1};
 use windows::Win32::System::Power::{GUID_DEVICE_BATTERY, GetSystemPowerStatus, SYSTEM_POWER_STATUS};
 use windows::Win32::System::Registry::{
@@ -298,11 +298,12 @@ fn subkey_names(key: HKEY) -> Vec<String> {
         let status = unsafe {
             RegEnumKeyExW(key, idx, Some(PWSTR(buf.as_mut_ptr())), &mut len, None, None, None, None)
         };
-        if status == ERROR_NO_MORE_ITEMS {
-            break;
+        if status == ERROR_MORE_DATA {
+            continue; // a name longer than the buffer: not one of ours
         }
+        // (any other error comes back for every index, as when the key is deleted meanwhile: going on would never end)
         if status != ERROR_SUCCESS {
-            continue;
+            break;
         }
         out.push(String::from_utf16_lossy(&buf[..len as usize]));
     }
