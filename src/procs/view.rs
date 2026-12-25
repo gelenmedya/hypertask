@@ -52,6 +52,9 @@ crate::actions!(
     ]
 );
 
+crate::actions!(hypertask, [NextProcess, PreviousProcess]);
+pub const TAB_CONTEXT: &str = "(Processes > DataTable) && !Input && !Dialog && !PopupMenu";
+
 const CONTEXT: &str = "Processes";
 /// The longest wait between two frames of the rows' movement.
 const FRAME: std::time::Duration = std::time::Duration::from_micros(16_667);
@@ -70,6 +73,8 @@ pub fn bind_keys(cx: &mut App) {
         KeyBinding::new("enter", OpenInspector, Some(DELETE_CONTEXT)),
         KeyBinding::new("ctrl-c", CopyName, Some(DELETE_CONTEXT)),
         KeyBinding::new("ctrl-shift-c", CopyDetails, Some(DELETE_CONTEXT)),
+        KeyBinding::new("tab", NextProcess, Some(TAB_CONTEXT)),
+        KeyBinding::new("shift-tab", PreviousProcess, Some(TAB_CONTEXT)),
         KeyBinding::new("escape", Back, Some(CONTEXT)),
     ]);
 }
@@ -565,6 +570,23 @@ impl ProcessesView {
 
     fn set_mode(&mut self, mode: ViewMode, cx: &mut Context<Self>) {
         self.update_table(cx, move |d| d.view.mode = mode);
+    }
+
+    fn tab_process(&mut self, backwards: bool, window: &mut Window, cx: &mut Context<Self>) {
+        if !self.table.focus_handle(cx).is_focused(window) {
+            cx.propagate();
+            return;
+        }
+        let table = self.table.read(cx);
+        let Some(ix) = table.delegate().tab_row(table.selected_row(), backwards) else {
+            if backwards { window.focus_prev(cx) } else { window.focus_next(cx) }
+            return;
+        };
+        self.table.update(cx, |table, cx| {
+            table.set_selected_row(ix, cx);
+            let edge = if backwards { ScrollStrategy::Top } else { ScrollStrategy::Bottom };
+            table.vertical_scroll_handle.scroll_to_item(ix, edge);
+        });
     }
 
     /// Ctrl+A.
@@ -1233,6 +1255,8 @@ impl Render for ProcessesView {
             .on_action(cx.listener(Self::copy_name))
             .on_action(cx.listener(|this, _: &CopyDetails, window, cx| this.copy_details(window, cx)))
             .on_action(cx.listener(Self::select_all))
+            .on_action(cx.listener(|this, _: &NextProcess, w, cx| this.tab_process(false, w, cx)))
+            .on_action(cx.listener(|this, _: &PreviousProcess, w, cx| this.tab_process(true, w, cx)))
             .on_action(cx.listener(|this, _: &ExtendUp, _, cx| this.extend(-1, cx)))
             .on_action(cx.listener(|this, _: &ExtendDown, _, cx| this.extend(1, cx)))
             .on_action(cx.listener(|this, _: &PriorityIdle, w, cx| this.set_priority(Priority::Idle, w, cx)))

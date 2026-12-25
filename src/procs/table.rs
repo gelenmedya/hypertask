@@ -303,6 +303,20 @@ impl ProcTable {
         self.selection.select_all(&order);
     }
 
+    // At either end Tab leaves the table, so keyboard users can still reach the other controls.
+    pub fn tab_row(&self, current: Option<usize>, backwards: bool) -> Option<usize> {
+        let selectable = |&i: &usize| {
+            let key = &self.rows[i].key;
+            !matches!(key, RowKey::Section(_)) && !self.anim.is_leaving(key)
+        };
+        let len = self.rows.len();
+        if backwards {
+            (0..current.unwrap_or(len).min(len)).rev().find(selectable)
+        } else {
+            (current.map_or(0, |i| i.saturating_add(1))..len).find(selectable)
+        }
+    }
+
     /// Drops what a refresh, a search or a closed branch took off the list.
     fn prune(&mut self) {
         if self.selection.cursor().is_none() {
@@ -1161,6 +1175,20 @@ mod tests {
         t.refresh(Cause::Reset);
         assert_eq!(pids(&t), vec![2, 1]);
         assert_eq!((t.anim.offset(&key(1)), t.anim.offset(&key(2))), (0.0, 0.0));
+    }
+
+    #[test]
+    fn tab_skips_headings_and_leaves_the_table_at_the_ends() {
+        let mut t = table();
+        assert_eq!(t.tab_row(None, false), None);
+        t.view.mode = ViewMode::Types;
+        feed(&mut t, vec![ProcInfo { has_window: true, ..p(1, 1.) }, p(2, 2.)], Cause::Reset);
+        assert_eq!(t.tab_row(None, false), Some(1));
+        assert_eq!(t.tab_row(None, true), Some(3));
+        assert_eq!(t.tab_row(Some(1), false), Some(3));
+        assert_eq!(t.tab_row(Some(3), true), Some(1));
+        assert_eq!(t.tab_row(Some(1), true), None);
+        assert_eq!(t.tab_row(Some(3), false), None);
     }
 
     #[test]
