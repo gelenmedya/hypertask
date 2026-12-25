@@ -139,11 +139,16 @@ pub struct MemoryChart {
     pub seconds: Arc<Vec<f32>>,
 }
 
+// A few seconds squeezed against an empty hour look frozen (#51).
+pub(crate) fn focused_span(samples: usize) -> usize {
+    samples.clamp(crate::history::POINTS, RETAINED)
+}
+
 impl MemoryChart {
     fn of(values: Vec<f32>, total: u64) -> MemoryChart {
         let (drawn, bucket) = decimated(&values, PANEL_WIDTH_PX);
         MemoryChart {
-            series: Arc::new(Series { values: drawn, max: total as f32, span: RETAINED, bucket }),
+            series: Arc::new(Series { values: drawn, max: total as f32, span: focused_span(values.len()), bucket }),
             seconds: Arc::new(values),
         }
     }
@@ -153,7 +158,7 @@ impl Hour {
     pub fn of(histories: &Histories, device: Device, gpu: Option<&Usage>) -> Option<Hour> {
         let load = histories.hour(device).map(|(values, top)| {
             let (drawn, bucket) = decimated(&values, PANEL_WIDTH_PX);
-            (Arc::new(Series { values: drawn, max: top, span: RETAINED, bucket }), Arc::new(values))
+            (Arc::new(Series { values: drawn, max: top, span: focused_span(values.len()), bucket }), Arc::new(values))
         });
         let memory = gpu.filter(|_| device == Device::Gpu).and_then(|u| {
             let h = histories.gpu_memory.get(u.adapter.as_deref()?)?;
@@ -729,8 +734,21 @@ mod tests {
         let c = MemoryChart::of(vec![1.0e9, 2.0e9, 1.5e9], 16 * 1024 * 1024 * 1024);
         assert_eq!(c.series.max, 16.0 * 1024.0 * 1024.0 * 1024.0);
         assert_eq!(c.series.values, vec![1.0e9, 2.0e9, 1.5e9]);
-        assert_eq!((c.series.span, c.series.bucket), (RETAINED, 1));
+        assert_eq!((c.series.span, c.series.bucket), (POINTS, 1));
         assert_eq!(c.seconds.len(), 3);
+    }
+
+    #[test]
+    fn focused_cpu_uses_the_history_collected_so_far() {
+        let mut history = super::Histories::default();
+        for i in 1..=RETAINED + 1 {
+            history.cpu.push((i % 100) as f32);
+            if [1, POINTS, 90, RETAINED + 1].contains(&i) {
+                let hour = super::Hour::of(&history, super::Device::Cpu, None).unwrap();
+                assert_eq!(hour.series.unwrap().span, i.clamp(POINTS, RETAINED));
+                assert_eq!(hour.seconds.unwrap().last(), Some(&((i % 100) as f32)));
+            }
+        }
     }
 
     #[test]
