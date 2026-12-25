@@ -1166,6 +1166,18 @@ pub fn sensor_watts_out(w: &str) -> String {
 pub fn sensor_capacity_of(full: &str, design: &str) -> String {
     fill(t!("{full} of {design} mWh"), &[("full", full), ("design", design)])
 }
+pub fn sensor_camera_and_mic() -> &'static str {
+    t!("Camera and microphone")
+}
+pub fn sensor_camera() -> &'static str {
+    t!("Camera")
+}
+pub fn sensor_microphone() -> &'static str {
+    t!("Microphone")
+}
+pub fn sensor_not_in_use() -> &'static str {
+    t!("Not in use")
+}
 
 // Service start type
 pub fn col_start_type() -> &'static str {

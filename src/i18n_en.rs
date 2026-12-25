@@ -396,4 +396,8 @@ pub const EN: &[(&str, &str)] = &[
     ("σ is the standard deviation of the one-second samples (time-weighted) over the recorded time. Energy counts only the recorded time: HyperTask records while its window is open.", "σ is the standard deviation of the one-second samples (time-weighted) over the recorded time. Energy counts only the recorded time: HyperTask records while its window is open."),
     ("No PC has one sensor for its whole power: the total adds what is measured and what is estimated, each line marked", "No PC has one sensor for its whole power: the total adds what is measured and what is estimated, each line marked"),
     ("{h} h", "{h} h"),
+    ("Camera and microphone", "Camera and microphone"),
+    ("Camera", "Camera"),
+    ("Microphone", "Microphone"),
+    ("Not in use", "Not in use"),
 ];

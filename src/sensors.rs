@@ -9,13 +9,14 @@ use futures::channel::mpsc::{UnboundedSender, unbounded};
 use futures::future::{Either, select};
 use futures::{FutureExt as _, StreamExt as _};
 
+use gpui_kit::component::tooltip::Tooltip;
 use gpui_kit::component::{h_flex, v_flex};
 use gpui_kit::*;
 
 use crate::look::Look;
 use crate::look::palette::Palette;
 use crate::text;
-use crate::win::sensors::Sensors;
+use crate::win::sensors::{DeviceUser, Sensors};
 
 const REFRESH: Duration = Duration::from_secs(3);
 /// A read that has not answered by now is dropped from the page's mind: the thread may hang on a driver, and the page
@@ -128,6 +129,38 @@ fn celsius(c: f32) -> String {
     crate::format::decimal(format!("{c:.1} °C"))
 }
 
+/// One line of the Camera and microphone section: active app names with an accent dot and path tooltip, or "Not in use".
+fn capture_line(p: &Palette, id: &'static str, label: &'static str, users: &[DeviceUser]) -> AnyElement {
+    if users.is_empty() {
+        return h_flex()
+            .justify_between()
+            .gap_4()
+            .py_1()
+            .child(div().text_color(p.text_secondary).truncate().child(label))
+            .child(div().text_color(p.text_tertiary).flex_none().child(text::sensor_not_in_use()))
+            .into_any_element();
+    }
+    let names = users.iter().map(|u| u.name.as_str()).collect::<Vec<_>>().join(", ");
+    let tip = users.iter().map(|u| u.detail.as_str()).collect::<Vec<_>>().join("\n");
+    h_flex()
+        .id(id)
+        .justify_between()
+        .items_center()
+        .gap_4()
+        .py_1()
+        .child(div().text_color(p.text_secondary).flex_none().child(label))
+        .child(
+            h_flex()
+                .items_center()
+                .gap_2()
+                .min_w_0()
+                .child(div().size(px(6.)).rounded_full().flex_none().bg(p.accent))
+                .child(div().text_color(p.text).truncate().child(names)),
+        )
+        .tooltip(move |window, cx| Tooltip::new(tip.clone()).build(window, cx))
+        .into_any_element()
+}
+
 impl Render for SensorsView {
     fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
         let p = self.palette;
@@ -173,6 +206,16 @@ impl Render for SensorsView {
         });
 
         sections.push(section(&p, text::sensor_processor(), vec![line(&p, text::sensor_clock(), self.cpu_mhz.map(crate::format::ghz))]));
+
+        let capture_rows = if self.data.is_some() {
+            vec![
+                div().child(capture_line(&p, "sensor-camera", text::sensor_camera(), &data.camera)),
+                div().child(capture_line(&p, "sensor-microphone", text::sensor_microphone(), &data.microphone)),
+            ]
+        } else {
+            Vec::new()
+        };
+        sections.push(section(&p, text::sensor_camera_and_mic(), capture_rows));
 
         let needs = [text::sensor_cpu_temp(), text::sensor_fans(), text::sensor_voltages()]
             .into_iter()

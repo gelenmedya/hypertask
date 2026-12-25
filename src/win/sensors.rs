@@ -8,8 +8,14 @@ use windows::Wdk::Graphics::Direct3D::{
     D3DKMT_ADAPTER_PERFDATA, D3DKMT_CLOSEADAPTER, D3DKMT_OPENADAPTERFROMLUID, D3DKMT_QUERYADAPTERINFO,
     D3DKMTCloseAdapter, D3DKMTOpenAdapterFromLuid, D3DKMTQueryAdapterInfo, KMTQAITYPE_ADAPTERPERFDATA,
 };
+use windows::Win32::Foundation::{ERROR_NO_MORE_ITEMS, ERROR_SUCCESS};
 use windows::Win32::Graphics::Dxgi::{CreateDXGIFactory1, DXGI_ADAPTER_FLAG_SOFTWARE, IDXGIFactory1};
 use windows::Win32::System::Power::{GUID_DEVICE_BATTERY, GetSystemPowerStatus, SYSTEM_POWER_STATUS};
+use windows::Win32::System::Registry::{
+    HKEY, HKEY_CURRENT_USER, HKEY_LOCAL_MACHINE, KEY_ENUMERATE_SUB_KEYS, KEY_QUERY_VALUE, RRF_RT_REG_QWORD,
+    RegCloseKey, RegEnumKeyExW, RegGetValueW, RegOpenKeyExW,
+};
+use windows::core::{HSTRING, PCWSTR, PWSTR};
 
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Sensors {
@@ -18,6 +24,19 @@ pub struct Sensors {
     pub disks: Vec<(String, Option<i32>)>,
     /// `None`: this PC has no battery.
     pub battery: Option<Battery>,
+    /// Apps Windows currently marks as using the camera (issue 53).
+    pub camera: Vec<DeviceUser>,
+    /// Apps Windows currently marks as using the microphone (issue 53).
+    pub microphone: Vec<DeviceUser>,
+}
+
+/// One app currently holding the camera or microphone, from Windows' CapabilityAccessManager registry store.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct DeviceUser {
+    /// Short name for display: the executable file name for desktop apps, or the package name without its publisher hash.
+    pub name: String,
+    /// Full path (desktop apps) or package family name (packaged apps), for tooltips.
+    pub detail: String,
 }
 
 #[derive(Clone, Debug, Default, PartialEq)]
@@ -71,7 +90,13 @@ pub fn read() -> Sensors {
             (name, d.health.and_then(|h| h.temp_c))
         })
         .collect();
-    Sensors { gpus: gpus(), disks, battery: battery() }
+    Sensors {
+        gpus: gpus(),
+        disks,
+        battery: battery(),
+        camera: active_capture_users("webcam"),
+        microphone: active_capture_users("microphone"),
+    }
 }
 
 fn gpus() -> Vec<GpuSensor> {
@@ -191,6 +216,143 @@ fn battery() -> Option<Battery> {
     Some(b)
 }
 
+// --------------------------------------------------------------------------------------- camera and microphone
+
+const CONSENT_STORE: &str = r"SOFTWARE\Microsoft\Windows\CurrentVersion\CapabilityAccessManager\ConsentStore";
+
+/// Windows marks an active camera or microphone session with a non-zero start FILETIME and a zero (or absent) stop
+/// FILETIME. Both are updated by Windows' CapabilityAccessManager without any driver or hook (issue 53).
+fn is_active_session(start: Option<u64>, stop: Option<u64>) -> bool {
+    start.is_some_and(|s| s > 0) && stop.unwrap_or(0) == 0
+}
+
+/// Decodes a `NonPackaged` subkey name (`C:#Program Files#App#app.exe`) into a display name and full path.
+fn non_packaged_user(encoded: &str) -> DeviceUser {
+    let detail = encoded.replace('#', r"\");
+    let name = detail
+        .rsplit(['\\', '/'])
+        .find(|part| !part.is_empty())
+        .unwrap_or(&detail)
+        .to_string();
+    DeviceUser { name, detail }
+}
+
+/// Formats a packaged (UWP/MSIX) subkey name (`Microsoft.WindowsCamera_8wekyb3d8bbwe`) by dropping its 13-character
+/// publisher hash for display while keeping the full package family name in `detail`.
+fn packaged_user(family: &str) -> DeviceUser {
+    let name = match family.rsplit_once('_') {
+        Some((prefix, suffix)) if !prefix.is_empty() && suffix.len() == 13 && suffix.bytes().all(|b| b.is_ascii_alphanumeric()) => {
+            prefix.to_string()
+        }
+        _ => family.to_string(),
+    };
+    DeviceUser { name, detail: family.to_string() }
+}
+
+/// Sorts active users stably by name and removes duplicate entries that appear under both HKCU and HKLM.
+fn normalize_users(mut users: Vec<DeviceUser>) -> Vec<DeviceUser> {
+    users.sort_by(|a, b| {
+        a.name
+            .to_ascii_lowercase()
+            .cmp(&b.name.to_ascii_lowercase())
+            .then_with(|| a.detail.to_ascii_lowercase().cmp(&b.detail.to_ascii_lowercase()))
+    });
+    users.dedup_by(|a, b| a.name.eq_ignore_ascii_case(&b.name) && a.detail.eq_ignore_ascii_case(&b.detail));
+    users
+}
+
+fn read_qword(key: HKEY, value: &str) -> Option<u64> {
+    let name = HSTRING::from(value);
+    let mut raw = 0u64;
+    let mut len = size_of::<u64>() as u32;
+    // SAFETY: `key` is a valid open HKEY, `name` outlives the call, and `raw` holds exactly 8 bytes for REG_QWORD.
+    let status = unsafe {
+        RegGetValueW(
+            key,
+            PCWSTR::null(),
+            &name,
+            RRF_RT_REG_QWORD,
+            None,
+            Some((&mut raw as *mut u64).cast()),
+            Some(&mut len),
+        )
+    };
+    (status == ERROR_SUCCESS && len == size_of::<u64>() as u32).then_some(raw)
+}
+
+fn open_readonly(root: HKEY, subkey: &str) -> Option<HKEY> {
+    let sub = HSTRING::from(subkey);
+    let mut h = HKEY::default();
+    // SAFETY: `sub` outlives the call; only read-only rights are requested; callers close the returned key.
+    let status = unsafe { RegOpenKeyExW(root, &sub, None, KEY_ENUMERATE_SUB_KEYS | KEY_QUERY_VALUE, &mut h) };
+    (status == ERROR_SUCCESS).then_some(h)
+}
+
+/// Enumerates immediate subkey names of an open registry key.
+fn subkey_names(key: HKEY) -> Vec<String> {
+    let mut out = Vec::new();
+    let mut buf = [0u16; 512];
+    for idx in 0u32.. {
+        let mut len = buf.len() as u32;
+        // SAFETY: `key` is a valid open HKEY and `buf` is writable for `len` u16 units.
+        let status = unsafe {
+            RegEnumKeyExW(key, idx, Some(PWSTR(buf.as_mut_ptr())), &mut len, None, None, None, None)
+        };
+        if status == ERROR_NO_MORE_ITEMS {
+            break;
+        }
+        if status != ERROR_SUCCESS {
+            continue;
+        }
+        out.push(String::from_utf16_lossy(&buf[..len as usize]));
+    }
+    out
+}
+
+fn collect_capability_hive(root: HKEY, capability: &str, out: &mut Vec<DeviceUser>) {
+    let base_path = format!(r"{CONSENT_STORE}\{capability}");
+    let Some(base) = open_readonly(root, &base_path) else {
+        return;
+    };
+    for name in subkey_names(base) {
+        if name.eq_ignore_ascii_case("NonPackaged") {
+            let Some(np) = open_readonly(base, &name) else { continue };
+            for app in subkey_names(np) {
+                let Some(entry) = open_readonly(np, &app) else { continue };
+                let start = read_qword(entry, "LastUsedTimeStart");
+                let stop = read_qword(entry, "LastUsedTimeStop");
+                // SAFETY: `entry` was opened above and is not used after this call.
+                unsafe { let _ = RegCloseKey(entry); }
+                if is_active_session(start, stop) {
+                    out.push(non_packaged_user(&app));
+                }
+            }
+            // SAFETY: `np` was opened above and is not used after this call.
+            unsafe { let _ = RegCloseKey(np); }
+        } else {
+            let Some(entry) = open_readonly(base, &name) else { continue };
+            let start = read_qword(entry, "LastUsedTimeStart");
+            let stop = read_qword(entry, "LastUsedTimeStop");
+            // SAFETY: `entry` was opened above and is not used after this call.
+            unsafe { let _ = RegCloseKey(entry); }
+            if is_active_session(start, stop) {
+                out.push(packaged_user(&name));
+            }
+        }
+    }
+    // SAFETY: `base` was opened above and is not used after this call.
+    unsafe { let _ = RegCloseKey(base); }
+}
+
+/// Apps Windows currently records as using `capability` (`"webcam"` or `"microphone"`). Reads HKCU (interactive user
+/// and packaged apps) and HKLM (services/elevated desktop apps), read-only and without administrator rights.
+fn active_capture_users(capability: &str) -> Vec<DeviceUser> {
+    let mut users = Vec::new();
+    collect_capability_hive(HKEY_CURRENT_USER, capability, &mut users);
+    collect_capability_hive(HKEY_LOCAL_MACHINE, capability, &mut users);
+    normalize_users(users)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -210,6 +372,42 @@ mod tests {
         assert_eq!(gpu_temp_c(655), Some(65.5));
         assert_eq!(gpu_temp_c(0), None);
         assert_eq!(gpu_temp_c(u32::MAX), None);
+    }
+
+    #[test]
+    fn a_capture_session_is_active_only_with_a_start_and_no_stop() {
+        assert!(is_active_session(Some(134_387_214_662_381_106), Some(0)));
+        assert!(is_active_session(Some(134_387_214_662_381_106), None));
+        assert!(!is_active_session(Some(134_387_214_662_381_106), Some(134_387_214_813_171_799)));
+        assert!(!is_active_session(Some(0), Some(0)));
+        assert!(!is_active_session(None, None));
+    }
+
+    #[test]
+    fn capture_registry_keys_decode_into_readable_names() {
+        let desktop = non_packaged_user("C:#Program Files#Zoom#bin#Zoom.exe");
+        assert_eq!(desktop.name, "Zoom.exe");
+        assert_eq!(desktop.detail, r"C:\Program Files\Zoom\bin\Zoom.exe");
+
+        let packaged = packaged_user("Microsoft.WindowsCamera_8wekyb3d8bbwe");
+        assert_eq!(packaged.name, "Microsoft.WindowsCamera");
+        assert_eq!(packaged.detail, "Microsoft.WindowsCamera_8wekyb3d8bbwe");
+
+        // an underscore that is not followed by a 13-character publisher id is kept intact
+        let plain = packaged_user("custom_app");
+        assert_eq!(plain.name, "custom_app");
+    }
+
+    #[test]
+    fn active_capture_users_are_sorted_and_deduplicated() {
+        let list = normalize_users(vec![
+            non_packaged_user("C:#Program Files#Zoom#bin#Zoom.exe"),
+            non_packaged_user("C:#Program Files#Audacity#Audacity.exe"),
+            non_packaged_user("c:#program files#zoom#bin#zoom.exe"),
+        ]);
+        assert_eq!(list.len(), 2);
+        assert_eq!(list[0].name, "Audacity.exe");
+        assert_eq!(list[1].name, "Zoom.exe");
     }
 
     #[test]
