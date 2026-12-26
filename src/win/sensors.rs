@@ -78,7 +78,7 @@ fn wear_percent(design: u32, full: u32) -> Option<u8> {
 
 /// `D3DKMT_ADAPTER_PERFDATA.Temperature` is in tenths of a degree; zero or an absurd number means "not reported".
 fn gpu_temp_c(raw: u32) -> Option<f32> {
-    (raw > 0 && raw < 2000).then(|| raw as f32 / 10.0)
+    (raw > 0 && raw < 2000).then_some(raw as f32 / 10.0)
 }
 
 /// Everything readable without a driver. May block (the adapter and the drives are asked); call it off the window's thread.
