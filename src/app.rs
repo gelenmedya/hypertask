@@ -1336,6 +1336,7 @@ impl TaskManager {
             let tip = if collapsed { text::expand_rail() } else { text::collapse_rail() };
             div()
                 .id("rail-toggle")
+                .occlude()
                 .size(px(28.))
                 .flex()
                 .flex_none()
@@ -1443,7 +1444,9 @@ impl TaskManager {
                 .tooltip(text::run_as_admin())
                 .on_click(cx.listener(|this, _, window, cx| this.relaunch_elevated(window, cx)))
         });
-        let right = h_flex().gap_1().mr_2().child(task_manager).child(shortcut_button).children(elevate);
+        // (`occlude`: the title bar under them is not under the pointer then. Without it Windows took a press on them for one on the
+        // title bar, to move the window by, and the buttons did nothing)
+        let right = h_flex().occlude().gap_1().mr_2().child(task_manager).child(shortcut_button).children(elevate);
         h_flex().w_full().pr_1().justify_between().child(left).child(right).into_any_element()
     }
 }
