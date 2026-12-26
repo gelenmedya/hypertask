@@ -912,11 +912,12 @@ impl ProcessesView {
         let tickable = endable.clone();
         let title: SharedString = text::who_is_using().into();
         let this = cx.entity().downgrade();
-        window.open_alert_dialog(cx, move |alert, _, _| {
+        window.open_alert_dialog(cx, move |alert, _, cx| {
             let this = this.clone();
             let picked = picked.clone();
             let holders = holders.clone();
             alert
+                .bg(cx.theme().popover)
                 .title(title.clone())
                 .description(lines.clone())
                 .content({

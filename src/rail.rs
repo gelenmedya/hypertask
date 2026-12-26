@@ -1,4 +1,5 @@
-//! The navigation rail: one entry per page; the button that folds it is in the title bar. It is 176 px wide with the
+//! The navigation rail: one entry per page; the button that folds it is in the title bar. It is 176 px wide (more for a
+//! language with longer names) with the
 //! page names, or 52 px with icons only; a narrow window collapses it on its own and a very narrow one turns it into
 //! a bar along the bottom. Every entry is a real focus target (Tab reaches it, Enter or Space opens it).
 
@@ -23,6 +24,12 @@ pub enum Mode {
     Expanded,
     Collapsed,
     Bottom,
+}
+
+/// The open rail's width with a longest page name of `name` px: 176, and more only where a name would be cut (Russian's
+/// "Производительность" was). The rest of a row is the rail's and the row's padding, the borders, the icon and its gap.
+pub fn expanded(name: f32) -> f32 {
+    (name + 72.).ceil().clamp(EXPANDED, 280.)
 }
 
 /// How the rail is drawn in a window of this width. `collapsed` is the user's choice, which only matters while the
@@ -182,7 +189,14 @@ pub fn render(state: RailState, look: &Look, cx: &mut Context<TaskManager>) -> A
 
 #[cfg(test)]
 mod tests {
-    use super::{Mode, mode};
+    use super::{EXPANDED, Mode, expanded, mode};
+
+    #[test]
+    fn the_open_rail_grows_only_for_a_name_that_would_be_cut() {
+        assert_eq!(expanded(80.), EXPANDED);
+        assert_eq!(expanded(140.), 212.);
+        assert_eq!(expanded(2000.), 280.);
+    }
 
     #[test]
     fn a_wide_window_follows_the_users_choice() {

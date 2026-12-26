@@ -10,7 +10,7 @@ use std::time::{Duration, Instant};
 use futures::StreamExt as _;
 use gpui_kit::component::TitleBar;
 use gpui_kit::component::notification::Notification;
-use gpui_kit::component::{WindowExt as _, h_flex, v_flex};
+use gpui_kit::component::{ActiveTheme as _, WindowExt as _, h_flex, v_flex};
 use gpui_kit::*;
 
 use crate::chart::flow::{ChartMode, Drawing, Flow, Frame};
@@ -1168,7 +1168,8 @@ impl TaskManager {
         let owner = cx.entity().downgrade();
         let dialog = cx.new(|cx| crate::shortcut::ShortcutDialog::new(saved, owner, cx));
         let content = dialog.clone();
-        window.open_dialog(cx, move |d, _, _| d.title(text::shortcut_key()).w(px(440.)).child(content.clone()));
+        // (on the menus' solid ground, as every dialog here: the window's own is see-through, 57)
+        window.open_dialog(cx, move |d, _, cx| d.bg(cx.theme().popover).title(text::shortcut_key()).w(px(440.)).child(content.clone()));
         // after the dialog has taken focus for itself, so the keys pressed next go to the recorder
         dialog.update(cx, |d, cx| d.focus(window, cx));
     }
@@ -1211,11 +1212,12 @@ impl TaskManager {
         let lang = crate::i18n::active_tag();
         let theme = self.sources.rf.theme.code().to_string();
         let this = cx.entity().downgrade();
-        window.open_alert_dialog(cx, move |alert, _, _| {
+        window.open_alert_dialog(cx, move |alert, _, cx| {
             let this = this.clone();
             let lang = lang.clone();
             let theme = theme.clone();
             alert
+                .bg(cx.theme().popover)
                 .title(title.clone())
                 .show_cancel(true)
                 .cancel_text(text::cancel())
@@ -1446,6 +1448,19 @@ impl TaskManager {
     }
 }
 
+/// How wide the longest page name is in the font and size in use (the window's text is `text_sm`, 0.875 of a rem).
+fn widest_page_name(window: &Window, cx: &App) -> f32 {
+    let font = Font { family: cx.theme().font_family.clone(), ..window.text_style().font() };
+    Page::ALL
+        .into_iter()
+        .map(|page| {
+            let name = SharedString::from(page.label());
+            let run = TextRun { len: name.len(), font: font.clone(), color: black(), background_color: None, underline: None, strikethrough: None };
+            f32::from(window.text_system().shape_line(name, window.rem_size() * 0.875, &[run], None).width)
+        })
+        .fold(0., f32::max)
+}
+
 impl Render for TaskManager {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let now = Instant::now();
@@ -1561,7 +1576,7 @@ impl Render for TaskManager {
         let t = self.ui_clock.now();
         let toggle = width >= rail::COLLAPSE_BELOW;
         let wide = rail_mode == rail::Mode::Expanded;
-        self.rail_width.set_target(if wide { rail::EXPANDED } else { rail::COLLAPSED }, t, ui_animate);
+        self.rail_width.set_target(if wide { rail::expanded(widest_page_name(window, cx)) } else { rail::COLLAPSED }, t, ui_animate);
         self.rail_pill.set_target(rail::pill_top(page_index(self.page)), t, ui_animate);
         self.rail_turn.set_target(if wide { 0. } else { 1. }, t, ui_animate);
         if [&self.rail_width, &self.rail_pill, &self.rail_turn, &self.page_in].iter().any(|m| m.running(t)) {
