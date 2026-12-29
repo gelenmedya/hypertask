@@ -537,6 +537,14 @@ pub fn service_restart() -> &'static str {
 pub fn open_services() -> &'static str {
     t!("Open Services")
 }
+pub fn startup_no_switch() -> &'static str {
+    t!("This entry has no on/off switch")
+}
+
+pub fn startup_requires_admin() -> &'static str {
+    t!("Changing a startup entry for every user needs administrator rights")
+}
+
 pub fn service_failed(name: &str, why: &str) -> String {
     fill(t!("Could not change “{name}”: {why}."), &[("name", name), ("why", why)])
 }

@@ -410,4 +410,6 @@ pub const EN: &[(&str, &str)] = &[
     ("DuckDuckGo", "DuckDuckGo"),
     ("Custom URL", "Custom URL"),
     ("Use an HTTP or HTTPS address with {query} once after the site name.", "Use an HTTP or HTTPS address with {query} once after the site name."),
+    ("This entry has no on/off switch", "This entry has no on/off switch"),
+    ("Changing a startup entry for every user needs administrator rights", "Changing a startup entry for every user needs administrator rights"),
 ];
