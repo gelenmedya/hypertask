@@ -206,8 +206,12 @@ pub struct TaskManager {
     look: Look,
     sources: Sources,
     charts: ChartHistory,
-    /// What the machine is (processor, memory, graphics, network), read once in the background.
+    /// What the machine is (processor, memory, graphics, network), read once in the background; the graphics cards
+    /// are listed again when the counters' adapters change.
     hardware: Option<Arc<crate::win::hwinfo::Hardware>>,
+    /// The counters' adapters the graphics cards were last listed for, and that listing while it is on its way.
+    gpu_adapters: Vec<String>,
+    _gpus_task: Option<Task<()>>,
     /// Each device's minute for the charts, built when a sample comes and not again until the next: the charts are
     /// drawn up to 60 times a second. While the pages are paused it stays as it was, so the charts stand still too.
     readings: HashMap<Device, Reading>,
@@ -428,6 +432,7 @@ impl TaskManager {
                     let ready = data.power.sample(&snap, this.hardware.as_deref(), Instant::now(), unix_now());
                     this.write_power(ready);
                     this.ask_usb(cx);
+                    this.follow_graphics_cards(&snap, cx);
                     if this.charts.paused() {
                         return;
                     }
@@ -558,6 +563,8 @@ impl TaskManager {
             sources,
             charts: ChartHistory::default(),
             hardware: None,
+            gpu_adapters: Vec::new(),
+            _gpus_task: None,
             readings: HashMap::new(),
             panel_caches: HashMap::new(),
             memory_caches: Default::default(),
@@ -1108,6 +1115,42 @@ impl TaskManager {
             }
         })
         .detach();
+    }
+
+    /// Lists the graphics cards again when an adapter came or went: a laptop's graphics mode turns the discrete card
+    /// off and on while HyperTask runs. The counters are read every second anyway, so nothing polls the cards. Paused
+    /// or not, as the power history needs the cards.
+    fn follow_graphics_cards(&mut self, snap: &Snapshot, cx: &mut Context<Self>) {
+        if self.hardware.is_none() {
+            return;
+        }
+        let Some(adapters) = crate::gpumem::changed_adapters(&self.gpu_adapters, &snap.devices.gpu_memory) else {
+            return;
+        };
+        self.gpu_adapters = adapters;
+        // a newer change replaces the task, so an older list never lands after it
+        self._gpus_task = Some(cx.spawn(async move |this, cx| {
+            // the counters can name a card a moment before its driver is up
+            cx.background_executor().timer(Duration::from_secs(1)).await;
+            let started = Instant::now();
+            let Some(gpus) = crate::blocking::run("hypertask-gpus", crate::win::hwinfo::gpus).await else {
+                return;
+            };
+            log::debug!("graphics cards listed again: {}, in {:?}", gpus.len(), started.elapsed());
+            let _ = this.update(cx, |this, cx| {
+                let Some(hw) = this.hardware.as_deref().and_then(|hw| crate::gpumem::relisted(hw, gpus)) else {
+                    return;
+                };
+                let hw = Arc::new(hw);
+                this.processes.update(cx, |p, cx| p.set_hardware(hw.clone(), cx));
+                this.hardware = Some(hw);
+                // a paused page keeps the figures of its own sample; the next one it takes brings the new cards'
+                if !this.charts.paused() {
+                    this.refresh_gpu_memory();
+                }
+                cx.notify();
+            });
+        }));
     }
 
     /// The Performance page with the device's panel open.
