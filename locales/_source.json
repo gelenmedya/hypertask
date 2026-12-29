@@ -2446,5 +2446,17 @@
   "key": "Use an HTTP or HTTPS address with {query} once after the site name.",
   "tr": "Use an HTTP or HTTPS address with {query} once after the site name.",
   "en": "Use an HTTP or HTTPS address with {query} once after the site name."
+ },
+ {
+  "id": "c3d446ed",
+  "key": "This entry has no on/off switch",
+  "tr": "This entry has no on/off switch",
+  "en": "This entry has no on/off switch"
+ },
+ {
+  "id": "d2be839e",
+  "key": "Changing a startup entry for every user needs administrator rights",
+  "tr": "Changing a startup entry for every user needs administrator rights",
+  "en": "Changing a startup entry for every user needs administrator rights"
  }
 ]

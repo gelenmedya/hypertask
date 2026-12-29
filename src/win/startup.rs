@@ -365,10 +365,10 @@ pub fn can_switch(entry: &StartupEntry) -> bool {
 /// off that still starts. So it needs administrator rights, and without them the change is refused and says so.
 pub fn set_enabled(entry: &StartupEntry, enabled: bool) -> Result<(), String> {
     let Some((hive, key)) = entry.source.approval_key() else {
-        return Err("This entry has no on/off switch".into());
+        return Err(crate::text::startup_no_switch().into());
     };
     if entry.source.kind() == SourceKind::RunOnce {
-        return Err("This entry has no on/off switch".into());
+        return Err(crate::text::startup_no_switch().into());
     }
     let now = {
         // SAFETY: a plain query.
@@ -398,7 +398,7 @@ fn write_binary(root: HKEY, key: &str, name: &str, bytes: &[u8]) -> Result<(), S
             Some(&mut disposition),
         );
         if r == ERROR_ACCESS_DENIED {
-            return Err("Changing a startup entry for every user needs administrator rights".into());
+            return Err(crate::text::startup_requires_admin().into());
         }
         if r != ERROR_SUCCESS {
             return Err(windows::core::Error::from(r.to_hresult()).message());
