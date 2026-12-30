@@ -302,6 +302,23 @@ mod tests {
     }
 
     #[test]
+    fn tab_moves_only_in_the_process_table() {
+        let tab = gpui_kit::KeyBindingContextPredicate::parse(crate::procs::view::TAB_CONTEXT).unwrap();
+        let matches = |names: &[&str]| {
+            let stack: Vec<_> = names.iter().map(|s| super::KeyContext::parse(s).unwrap()).collect();
+            tab.depth_of(&stack).is_some()
+        };
+        assert!(matches(&[CONTEXT, "Processes", "DataTable"]));
+        assert!(!matches(&[CONTEXT, "Processes", "DataTable", "Input"]));
+        assert!(!matches(&[CONTEXT, "Processes", "DataTable", "Dialog"]));
+        assert!(!matches(&[CONTEXT, "Processes", "DataTable", "PopupMenu"]));
+        assert!(!matches(&[CONTEXT, "Processes", "Input"]));
+        assert!(!matches(&[CONTEXT, "Services", "DataTable"]));
+        assert!(!matches(&[CONTEXT, "Dialog"]));
+        assert!(!matches(&[CONTEXT, "PopupMenu"]));
+    }
+
+    #[test]
     fn slash_and_delete_stay_out_of_text_fields() {
         use super::KeyContext;
         let predicate = |src: &str| gpui_kit::KeyBindingContextPredicate::parse(src).expect("parses");
