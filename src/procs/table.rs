@@ -179,6 +179,7 @@ impl ProcTable {
             }
             // a process that ended stays a moment as a fading row
             let still: std::collections::HashSet<&RowKey> = new.iter().map(|r| &r.key).collect();
+            self.anim.keep_live(&still);
             let ended: Vec<RowKey> = shown.iter().filter(|k| !still.contains(k)).cloned().collect();
             for k in ended {
                 self.anim.leave(k);
@@ -1261,6 +1262,26 @@ mod tests {
         run(&mut t, 200);
         assert_eq!(pids(&t), vec![1, 3]);
         assert!(!t.anim.is_leaving(&key(2)));
+    }
+
+    #[test]
+    fn a_process_that_returns_from_a_short_lived_group_stays_visible_and_selectable() {
+        let mut t = table();
+        t.view.mode = ViewMode::Types;
+        feed(&mut t, vec![p(1, 9.0)], Cause::Reset);
+
+        // On another page the snapshots keep coming without the table drawing frames between them.
+        let first = p(1, 9.0);
+        let second = ProcInfo { exe: first.exe.clone(), name: first.name.clone(), ..p(2, 5.0) };
+        feed(&mut t, vec![first, second], Cause::Snapshot);
+        assert!(t.anim.is_leaving(&key(1)), "the group replaces the single process");
+        feed(&mut t, vec![p(1, 8.0)], Cause::Snapshot);
+
+        let row = t.rows.iter().position(|r| r.key == key(1)).unwrap();
+        t.click(row, false, false);
+        run(&mut t, 200);
+        assert_eq!(t.rows.iter().filter(|r| r.key == key(1)).count(), 1);
+        assert!(t.selection.contains(&key(1)));
     }
 
     #[test]

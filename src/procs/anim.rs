@@ -214,6 +214,11 @@ impl Animator {
         }
     }
 
+    /// A process can return from a group before its old row has finished fading out.
+    pub fn keep_live(&mut self, live: &HashSet<&RowKey>) {
+        self.leaving.retain(|key, _| !live.contains(key));
+    }
+
     pub fn is_leaving(&self, key: &RowKey) -> bool {
         self.leaving.contains_key(key)
     }
