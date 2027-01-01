@@ -452,6 +452,21 @@ mod tests {
     }
 
     #[test]
+    fn a_small_network_packet_is_distinct_from_an_idle_second() {
+        let mut h = Histories::default();
+        let mut snap = snapshot_with(crate::win::pdh::DeviceLoad {
+            net_rx_bps: Some(60),
+            net_tx_bps: Some(0),
+            ..Default::default()
+        });
+        h.push(&snap);
+        assert_eq!(h.reading(Device::Network).value, "<1 Kbps");
+        snap.devices.net_rx_bps = Some(0);
+        h.push(&snap);
+        assert_eq!(h.reading(Device::Network).value, "0 Kbps");
+    }
+
+    #[test]
     fn reopening_a_paused_panel_keeps_the_same_samples_until_resume() {
         use crate::perf::Hour;
         use crate::win::hwinfo::Hardware;

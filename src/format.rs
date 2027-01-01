@@ -67,6 +67,8 @@ pub fn bits(bps: u64) -> String {
         comma(format!("{:.1} {}", v / 1e9, text::unit_gbps()))
     } else if v >= 1e6 {
         comma(format!("{:.1} {}", v / 1e6, text::unit_mbps()))
+    } else if (1..1000).contains(&bps) {
+        format!("<1 {}", text::unit_kbps())
     } else {
         format!("{:.0} {}", v / 1e3, text::unit_kbps())
     }
@@ -142,6 +144,15 @@ mod tests {
         let gb = 1024 * 1024 * 1024;
         assert_eq!(used_of_total(9 * gb + gb / 5, 14 * gb - gb / 10), "9.2 / 13.9 GB");
         assert_eq!(used_of_total(0, 0), "0.0 / 0.0 GB");
+    }
+
+    #[test]
+    fn small_network_transfers_do_not_look_idle() {
+        assert_eq!(bits(0), "0 Kbps");
+        for bps in [1, 8, 480, 500, 999] {
+            assert_eq!(bits(bps), "<1 Kbps", "{bps} bits per second");
+        }
+        assert_eq!(bits(1000), "1 Kbps");
     }
 
     #[test]
