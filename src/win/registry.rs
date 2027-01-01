@@ -44,6 +44,11 @@ fn utf16(raw: &[u8]) -> String {
     String::from_utf16_lossy(&wide)
 }
 
+/// The effective shell association, including the current user's overrides.
+pub(super) fn class_string(subkey: &str, value: &str) -> Option<String> {
+    read(windows::Win32::System::Registry::HKEY_CLASSES_ROOT, subkey, value, RRF_RT_REG_SZ).map(|raw| utf16(&raw))
+}
+
 /// A text value under HKEY_LOCAL_MACHINE.
 pub fn hklm_string(subkey: &str, value: &str) -> Option<String> {
     read(HKEY_LOCAL_MACHINE, subkey, value, RRF_RT_REG_SZ).map(|raw| utf16(&raw))

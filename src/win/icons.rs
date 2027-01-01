@@ -43,7 +43,7 @@ pub fn icon_for(path: &Path, px: u32) -> Option<Bgra> {
 
 /// `X:\...` on a drive Windows reports as fixed. UNC, `\\?\`, `\\.\` and redirected drives
 /// (mapped network, removable, optical) are not.
-fn is_local_fixed(path: &Path) -> bool {
+pub(super) fn is_local_fixed(path: &Path) -> bool {
     use std::path::{Component, Prefix};
     const DRIVE_FIXED: u32 = 3;
     let Some(Component::Prefix(prefix)) = path.components().next() else {

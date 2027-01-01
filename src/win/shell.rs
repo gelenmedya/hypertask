@@ -16,13 +16,97 @@ use windows::Win32::UI::Shell::ShellExecuteW;
 use windows::Win32::UI::WindowsAndMessaging::SW_SHOWNORMAL;
 use windows::core::{PCWSTR, PWSTR, w};
 
-/// Opens Explorer with the file selected.
+/// Both managers accept Explorer's selection syntax. Going straight to rustyfiles avoids a window
+/// of Explorer that is only there for "Catch Explorer windows" to close (85).
 pub fn reveal(path: &Path) -> std::io::Result<()> {
-    // Windows paths cannot contain '"', so quoting the path is enough.
-    std::process::Command::new("explorer.exe")
-        .raw_arg(format!("/select,\"{}\"", path.display()))
-        .spawn()
-        .map(|_| ())
+    let class = if path.parent().is_some_and(|p| p.parent().is_none()) { "Drive" } else { "Directory" };
+    let manager = selection_manager(class, super::registry::class_string);
+    reveal_with(path, manager.as_deref(), select_from_desktop, |args| {
+        std::process::Command::new("explorer.exe").raw_arg(args).spawn().map(|_| ())
+    })
+}
+
+/// Only the default folder command written by rustyfiles or its Store launcher supports this handoff.
+/// Never run a registry command line, or take over a more specific file manager's verb.
+fn selection_manager(class: &str, read: impl Fn(&str, &str) -> Option<String>) -> Option<String> {
+    let command = read(r"Folder\shell\open\command", "")?;
+    let exe = command.strip_prefix('"')?.strip_suffix(r#"" "%1""#)?;
+    let name = Path::new(exe).file_name()?;
+    if !(name.eq_ignore_ascii_case("rustyfiles.exe") || name.eq_ignore_ascii_case("rustyfiles-open.exe"))
+        || !matches!(exe.as_bytes(), [b'A'..=b'Z' | b'a'..=b'z', b':', b'\\', ..])
+        || exe[3..].contains(['"', '\0', ':', '/', '%'])
+        || exe[3..].split('\\').any(|s| s.is_empty() || s.ends_with(['.', ' ']))
+    {
+        return None;
+    }
+    for kind in ["Folder", class] {
+        let verb = read(&format!(r"{kind}\shell"), "").unwrap_or_default();
+        if !verb.is_empty() && !verb.eq_ignore_ascii_case("none") && !verb.eq_ignore_ascii_case("open") {
+            return None;
+        }
+        let key = format!(r"{kind}\shell\open\command");
+        if read(&key, "DelegateExecute").is_some_and(|v| !v.is_empty())
+            || (kind == class && read(&key, "").is_some_and(|v| !v.eq_ignore_ascii_case(&command)))
+        {
+            return None;
+        }
+    }
+    Some(exe.to_owned())
+}
+
+/// Ask the running desktop to open the selection in its own context, even if HyperTask was elevated.
+/// If the desktop is unavailable, never start a user-configured executable from HyperTask itself.
+fn select_from_desktop(exe: &str, args: &str) -> bool {
+    use windows::Win32::System::Com::{
+        CLSCTX_LOCAL_SERVER, COINIT_APARTMENTTHREADED, COINIT_DISABLE_OLE1DDE, CoCreateInstance, CoInitializeEx,
+        CoUninitialize, IDispatch, IServiceProvider,
+    };
+    use windows::Win32::System::Variant::VARIANT;
+    use windows::Win32::UI::Shell::{
+        CSIDL_DESKTOP, IShellBrowser, IShellDispatch2, IShellFolderViewDual, IShellWindows, SID_STopLevelBrowser,
+        SVGIO_BACKGROUND, SWC_DESKTOP, SWFO_NEEDDISPATCH, ShellWindows,
+    };
+    use windows::core::{BSTR, Interface};
+
+    let path = Path::new(exe);
+    if !super::icons::is_local_fixed(path) || !path.is_file() {
+        return false;
+    }
+    // SAFETY: the variants and strings live through each call. Release the COM interfaces on this
+    // worker before uninitializing its apartment, including when a query fails.
+    unsafe {
+        if CoInitializeEx(None, COINIT_APARTMENTTHREADED | COINIT_DISABLE_OLE1DDE).is_err() {
+            return false;
+        }
+        let result = (|| -> windows::core::Result<()> {
+            let windows: IShellWindows = CoCreateInstance(&ShellWindows, None, CLSCTX_LOCAL_SERVER)?;
+            let empty = VARIANT::default();
+            let desktop = windows.FindWindowSW(&VARIANT::from(CSIDL_DESKTOP as i32), &empty, SWC_DESKTOP, &mut 0, SWFO_NEEDDISPATCH)?;
+            let browser: IShellBrowser = desktop.cast::<IServiceProvider>()?.QueryService(&SID_STopLevelBrowser)?;
+            let background: IDispatch = browser.QueryActiveShellView()?.GetItemObject(SVGIO_BACKGROUND)?;
+            let shell: IShellDispatch2 = background.cast::<IShellFolderViewDual>()?.Application()?.cast()?;
+            shell.ShellExecute(&BSTR::from(exe), &VARIANT::from(args), &empty, &VARIANT::from("open"), &VARIANT::from(SW_SHOWNORMAL.0))
+        })();
+        CoUninitialize();
+        result.is_ok()
+    }
+}
+
+fn reveal_with(
+    path: &Path,
+    manager: Option<&str>,
+    dispatch: impl FnOnce(&str, &str) -> bool,
+    explorer: impl FnOnce(&str) -> std::io::Result<()>,
+) -> std::io::Result<()> {
+    let file = path.to_string_lossy();
+    if file.contains(['"', '\0']) || file.ends_with(['\\', '/']) || path.file_name().is_none() {
+        return Err(std::io::ErrorKind::InvalidInput.into());
+    }
+    let args = format!("/select,\"{file}\"");
+    if manager.is_some_and(|exe| dispatch(exe, &args)) {
+        return Ok(());
+    }
+    explorer(&args)
 }
 
 /// The search term may change the path, query or fragment, never the site or the program Windows opens (69).
@@ -279,6 +363,74 @@ pub fn relaunch_elevated() -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_registered_manager_selects_the_file_without_starting_explorer() {
+        let exe = r"C:\Program Files\rustyfiles\rustyfiles.exe";
+        let file = Path::new(r"C:\Some files\é, one.exe");
+        let mut sent = false;
+        reveal_with(file, Some(exe), |program, args| {
+            assert_eq!(program, exe);
+            assert_eq!(args, r#"/select,"C:\Some files\é, one.exe""#);
+            sent = true;
+            true
+        }, |_| panic!("Explorer started despite the default manager")).unwrap();
+        assert!(sent);
+    }
+
+    #[test]
+    fn only_the_registered_folder_handler_can_take_the_selection() {
+        let manager = |folder: &str, verb: &str, directory: Option<&str>| {
+            selection_manager("Directory", |key, value| match (key, value) {
+                (r"Folder\shell\open\command", "") => Some(folder.into()),
+                (r"Directory\shell", "") => Some(verb.into()),
+                (r"Directory\shell\open\command", "") => directory.map(str::to_owned),
+                _ => None,
+            })
+        };
+        let command = r#""C:\File Manager\RustyFiles.exe" "%1""#;
+        assert_eq!(manager(command, "open", Some(command)).as_deref(), Some(r"C:\File Manager\RustyFiles.exe"));
+        assert!(manager(r#""D:\store\rustyfiles-open.exe" "%1""#, "none", None).is_some());
+        assert!(manager(command, "other", None).is_none());
+        assert!(selection_manager("Drive", |key, value| match (key, value) {
+            (r"Folder\shell\open\command", "") => Some(command.into()),
+            (r"Drive\shell\open\command", "DelegateExecute") => Some("another handler".into()),
+            _ => None,
+        }).is_none());
+        assert!(manager(command, "open", Some(r#""C:\other.exe" "%1""#)).is_none());
+        assert!(selection_manager("Directory", |_, _| None).is_none());
+        for bad in [
+            r#""C:\rustyfiles\other.exe" "%1""#,
+            r#""C:\rustyfiles.exe" --switch "%1""#,
+            r#""rustyfiles.exe" "%1""#,
+            r#""\\server\share\rustyfiles.exe" "%1""#,
+            r#""\\?\C:\rustyfiles.exe" "%1""#,
+            r#""C:\other\..\rustyfiles.exe" "%1""#,
+            r#""C:\other.exe" "C:\rustyfiles.exe" "%1""#,
+        ] {
+            assert!(manager(bad, "", None).is_none(), "{bad}");
+        }
+    }
+
+    #[test]
+    fn a_missing_manager_or_failed_handoff_falls_back_once_with_the_same_selection() {
+        let file = Path::new(r"C:\a b\c.exe");
+        for manager in [None, Some(r"C:\Apps\rustyfiles.exe")] {
+            let mut attempted = false;
+            let result = reveal_with(file, manager, |_, _| {
+                attempted = true;
+                false
+            }, |args| {
+                assert_eq!(args, r#"/select,"C:\a b\c.exe""#);
+                Err(std::io::ErrorKind::NotFound.into())
+            });
+            assert_eq!(attempted, manager.is_some());
+            assert_eq!(result.unwrap_err().kind(), std::io::ErrorKind::NotFound);
+        }
+        let invalid = Path::new(r#"C:\bad"name.exe"#);
+        let result = reveal_with(invalid, Some("unused"), |_, _| panic!(), |_| panic!());
+        assert_eq!(result.unwrap_err().kind(), std::io::ErrorKind::InvalidInput);
+    }
 
     #[test]
     fn a_query_is_percent_encoded() {
