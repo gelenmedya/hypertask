@@ -23,6 +23,13 @@ pub struct ShortcutDialog {
     owner: WeakEntity<TaskManager>,
 }
 
+fn record_key(picked: &mut Option<Hotkey>, k: &Keystroke) -> Result<Hotkey, SharedString> {
+    let m = &k.modifiers;
+    // An invalid press also replaces the pending key, so Save and a late probe can't use the old one.
+    *picked = Hotkey::from_keys(m.control, m.alt, m.shift, m.platform, &k.key);
+    picked.ok_or_else(|| text::shortcut_needs_ctrl_alt().into())
+}
+
 impl ShortcutDialog {
     pub fn new(saved: Option<Hotkey>, owner: WeakEntity<TaskManager>, cx: &mut Context<Self>) -> Self {
         Self { focus: cx.focus_handle(), saved, picked: None, note: None, busy: false, owner }
@@ -39,10 +46,8 @@ impl ShortcutDialog {
             return;
         }
         cx.stop_propagation();
-        let m = &k.modifiers;
-        match Hotkey::from_keys(m.control, m.alt, m.shift, m.platform, &k.key) {
-            Some(key) => {
-                self.picked = Some(key);
+        match record_key(&mut self.picked, k) {
+            Ok(key) => {
                 self.note = None;
                 // whether another program has the key: a quick system call, still not on the UI thread
                 let job = crate::blocking::run("hypertask-hotkey-probe", move || shortcut::taken_elsewhere(key));
@@ -58,7 +63,7 @@ impl ShortcutDialog {
                 })
                 .detach();
             }
-            None => self.note = Some(text::shortcut_needs_ctrl_alt().into()),
+            Err(note) => self.note = Some(note),
         }
         cx.notify();
     }
@@ -160,5 +165,24 @@ impl Render for ShortcutDialog {
                             .on_click(cx.listener(|this, _, window, cx| this.save(window, cx))),
                     ),
             )
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{Keystroke, record_key};
+
+    #[test]
+    fn invalid_key_clears_pending_shortcut() {
+        let mut picked = None;
+        let first = record_key(&mut picked, &Keystroke::parse("ctrl-alt-t").unwrap()).unwrap();
+        assert_eq!(picked, Some(first));
+
+        assert!(record_key(&mut picked, &Keystroke::parse("x").unwrap()).is_err());
+        assert_eq!(picked, None, "Save must not keep the previous shortcut");
+
+        let next = record_key(&mut picked, &Keystroke::parse("ctrl-alt-f5").unwrap()).unwrap();
+        assert_eq!(picked, Some(next));
+        assert_ne!(next, first);
     }
 }
