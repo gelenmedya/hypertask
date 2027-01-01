@@ -303,23 +303,59 @@ impl TableDelegate for StartupTable {
     }
 }
 
-#[derive(Default)]
-enum Refresh {
+#[derive(Default, PartialEq, Eq)]
+enum ReadState {
     #[default]
     Idle,
     Reading,
-    Queued,
+    Slow,
+}
+
+#[derive(Default)]
+struct Refresh {
+    state: ReadState,
+    current: u64,
+    workers: u8,
+    queued: bool,
+}
+
+#[derive(Debug, PartialEq, Eq)]
+enum Completion {
+    Apply,
+    Reload,
+    Discard,
 }
 
 impl Refresh {
-    fn request(&mut self) -> bool {
-        let idle = matches!(self, Self::Idle);
-        *self = if idle { Self::Reading } else { Self::Queued };
-        idle
+    fn timed_out(&mut self, id: u64) -> bool {
+        if id != self.current || self.state != ReadState::Reading {
+            return false;
+        }
+        self.state = ReadState::Slow;
+        true
     }
 
-    fn finish(&mut self) -> bool {
-        matches!(std::mem::take(self), Self::Queued)
+    fn request(&mut self) -> bool {
+        // Try again can pass one stalled Windows call. Keep counting it until it really returns.
+        if self.state == ReadState::Reading || self.workers >= 2 {
+            self.queued = true;
+            return false;
+        }
+        self.current += 1;
+        self.workers += 1;
+        self.state = ReadState::Reading;
+        self.queued = false;
+        true
+    }
+
+    fn finish(&mut self, id: u64) -> Completion {
+        self.workers -= 1;
+        if id != self.current {
+            // The old result is stale, but a slot just opened for a retry of the newer read.
+            return if self.queued && self.state == ReadState::Slow { Completion::Reload } else { Completion::Discard };
+        }
+        self.state = ReadState::Idle;
+        if std::mem::take(&mut self.queued) { Completion::Reload } else { Completion::Apply }
     }
 }
 
@@ -446,10 +482,18 @@ impl StartupView {
         });
     }
 
-    /// An entry can change while the worker looks up publishers. Queue one fresh read instead of running two.
+    /// Changes during a normal read coalesce. Only a timeout opens a second slot.
     fn reload(&mut self, cx: &mut Context<Self>) {
         if !self.refresh.request() {
             return;
+        }
+        let id = self.refresh.current;
+        if self.error.take().is_some() {
+            if !self.loaded {
+                self.waiting_since = Some(Instant::now());
+                self.check_armed = false;
+            }
+            cx.notify();
         }
         let job = Box::pin(crate::blocking::run("hypertask-startup", || {
             crate::win::startup::list()
@@ -464,7 +508,14 @@ impl StartupView {
             let answer = match select(job, cx.background_executor().timer(READ_TIMEOUT)).await {
                 Either::Left((answer, _)) => answer,
                 Either::Right((_, job)) => {
-                    let slow = this.update(cx, |this, cx| this.fail(text::startup_slow().into(), cx));
+                    let slow = this.update(cx, |this, cx| {
+                        if this.refresh.timed_out(id) {
+                            this.fail(text::startup_slow().into(), cx);
+                            if this.shown && this.refresh.queued {
+                                this.reload(cx);
+                            }
+                        }
+                    });
                     if slow.is_err() {
                         return;
                     }
@@ -472,12 +523,15 @@ impl StartupView {
                 }
             };
             let _ = this.update(cx, |this, cx| {
-                if this.refresh.finish() {
-                    // The result predates a refresh request. Opening a hidden tab will read it again anyway.
-                    if this.shown {
-                        this.reload(cx);
+                match this.refresh.finish(id) {
+                    Completion::Discard => return,
+                    Completion::Reload => {
+                        if this.shown {
+                            this.reload(cx);
+                        }
+                        return;
                     }
-                    return;
+                    Completion::Apply => {}
                 }
                 match answer {
                     Some(rows) => {
@@ -718,7 +772,7 @@ impl Render for StartupView {
 #[cfg(test)]
 mod tests {
     // not `super::*`: gpui's glob brings its own `test` macro, which shadows the built-in one
-    use super::{Key, Palette, Row, Source, StartupTable, Where};
+    use super::{Completion, Key, Palette, Refresh, Row, Source, StartupTable, Where};
     use rf_startup::model::{Approval, Presence, Running, ShortcutState, StartupEntry};
 
     fn row(source: Source, name: &str, publisher: &str, approval: Approval) -> Row {
@@ -763,14 +817,46 @@ mod tests {
     }
 
     #[test]
+    fn try_again_can_start_while_the_first_startup_read_is_still_stuck() {
+        let mut refresh = Refresh::default();
+        assert!(refresh.request());
+        let first = refresh.current;
+        assert!(refresh.timed_out(first));
+        assert!(refresh.request(), "Try again should not wait for the stuck call");
+        let retry = refresh.current;
+        assert!(!refresh.timed_out(first));
+        assert_eq!(refresh.finish(retry), Completion::Apply);
+        assert_eq!(refresh.finish(first), Completion::Discard);
+        assert!(refresh.request());
+    }
+
+    #[test]
+    fn retries_are_bounded_and_use_the_first_slot_that_opens() {
+        let mut refresh = Refresh::default();
+        assert!(refresh.request());
+        let first = refresh.current;
+        assert!(refresh.timed_out(first));
+        assert!(refresh.request());
+        let second = refresh.current;
+        assert!(refresh.timed_out(second));
+        for _ in 0..10 {
+            assert!(!refresh.request());
+        }
+        assert_eq!(refresh.finish(first), Completion::Reload);
+        assert!(refresh.request());
+        assert_eq!(refresh.finish(second), Completion::Discard);
+        assert_eq!(refresh.finish(refresh.current), Completion::Apply);
+    }
+
+    #[test]
     fn changes_during_a_startup_read_get_one_fresh_list() {
-        let mut refresh = super::Refresh::default();
+        let mut refresh = Refresh::default();
         assert!(refresh.request()); // opening the tab
         assert!(!refresh.request()); // a change finished while publishers were being read
         assert!(!refresh.request()); // another change must not start a parallel reader
-        assert!(refresh.finish(), "the pending change needs a fresh list");
+        assert_eq!(refresh.finish(refresh.current), Completion::Reload, "the pending change needs a fresh list");
         assert!(refresh.request());
-        assert!(!refresh.finish(), "one extra read covers both changes");
+        assert_eq!(refresh.finish(refresh.current), Completion::Apply, "one extra read covers both changes");
         assert!(refresh.request()); // a later visit reads normally
     }
 
