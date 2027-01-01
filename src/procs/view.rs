@@ -41,6 +41,7 @@ use crate::text;
 use crate::win::process::{
     KillError, KillReport, Priority, is_explorer_exe, set_efficiency_all, set_priority_all, terminate_all,
 };
+use crate::win::wait_chain::{self, Failure, Report};
 
 crate::actions!(
     hypertask,
@@ -130,6 +131,63 @@ fn name_of(snap: Option<&Snapshot>, k: &ProcKey) -> String {
         .unwrap_or_else(|| text::pid_label(k.pid))
 }
 
+/// The drawer owns just its last requested result. Dropping the task prevents a late answer reaching a new card.
+pub(crate) struct Analysis {
+    pub key: ProcKey,
+    pub answer: Option<Result<Report, Failure>>,
+    task: Task<()>,
+}
+
+/// A synchronous Windows call can outlive the timeout. Keep its slot occupied until the worker actually exits (54).
+async fn wait_read<T: Send + 'static>(
+    work: impl FnOnce(Instant) -> Result<T, Failure> + Send + 'static,
+    timer: impl Future<Output = ()>,
+) -> Result<T, Failure> {
+    use futures::future::{Either, select};
+    use std::sync::atomic::{AtomicUsize, Ordering};
+
+    static WORKERS: AtomicUsize = AtomicUsize::new(0);
+    struct Slot;
+    impl Drop for Slot {
+        fn drop(&mut self) {
+            WORKERS.fetch_sub(1, Ordering::Relaxed);
+        }
+    }
+    WORKERS.try_update(Ordering::Relaxed, Ordering::Relaxed, |n| (n < 2).then_some(n + 1))
+        .map_err(|_| Failure::Timeout)?;
+    let slot = Slot;
+    let deadline = Instant::now() + crate::inspector::details::PATIENCE;
+    let job = crate::blocking::run("hypertask-wait-chain", move || {
+        let _slot = slot;
+        work(deadline)
+    });
+    match select(Box::pin(job), Box::pin(timer)).await {
+        Either::Left((answer, _)) => answer.unwrap_or(Err(Failure::Unavailable)),
+        Either::Right(_) => Err(Failure::Timeout),
+    }
+}
+
+#[::core::prelude::v1::test]
+fn timed_out_wait_chain_reads_still_count_towards_the_worker_limit() {
+    use futures::executor::block_on;
+    use std::future::{pending, ready};
+    use std::sync::mpsc;
+
+    let mut releases = Vec::new();
+    for _ in 0..2 {
+        let (tx, rx) = mpsc::channel::<()>();
+        releases.push(tx);
+        let answer = block_on(wait_read(move |_| {
+            let _ = rx.recv();
+            Ok(())
+        }, ready(())));
+        assert_eq!(answer, Err(Failure::Timeout));
+    }
+    // Neither worker has returned. A third request must be refused even though its timer never fires.
+    assert_eq!(block_on(wait_read(|_| Ok(()), pending())), Err(Failure::Timeout));
+    drop(releases);
+}
+
 pub struct ProcessesView {
     table: Entity<TableState<ProcTable>>,
     search: Entity<InputState>,
@@ -148,6 +206,7 @@ pub struct ProcessesView {
     /// The inspector: how far it is open and how wide, what it has read about processes, and what the machine is.
     drawer: Drawer,
     details: DetailCache,
+    analysis: Option<Box<Analysis>>,
     hardware: Option<Arc<crate::win::hwinfo::Hardware>>,
     /// The paths of the inspector's CPU and memory curves, kept between frames.
     curve_caches: [crate::chart::sparkline::PathCache; 2],
@@ -248,6 +307,12 @@ impl ProcessesView {
                     cx.emit(ViewChanged { mode: now.0, sort: now.1, columns: now.2.clone() });
                     this.announced = now;
                 }
+                if let Some(a) = &this.analysis
+                    && table.read(cx).delegate().selected_row().map(|row| &row.key) != Some(&RowKey::Proc(a.key))
+                {
+                    this.analysis = None;
+                    cx.notify();
+                }
             }),
         ];
 
@@ -284,6 +349,7 @@ impl ProcessesView {
             frame_armed: false,
             drawer: drawer.clone(),
             details: DetailCache::default(),
+            analysis: None,
             hardware: None,
             curve_caches: Default::default(),
             announced_drawer: (drawer.open, drawer.width),
@@ -373,6 +439,9 @@ impl ProcessesView {
 
     /// Opens or closes the inspector. The keyboard stays with the table.
     pub fn set_inspector(&mut self, open: bool, window: &mut Window, cx: &mut Context<Self>) {
+        if !open {
+            self.analysis = None;
+        }
         if self.drawer.open != open {
             let animate = self.table.read(cx).delegate().anim.animate();
             self.drawer.set_open(open, Instant::now(), animate);
@@ -447,6 +516,46 @@ impl ProcessesView {
             .detach();
         }
         content
+    }
+
+    pub(crate) fn analyze_wait(&mut self, key: ProcKey, cx: &mut Context<Self>) {
+        let table = self.table.read(cx).delegate();
+        if !self.drawer.open || table.selected_row().map(|r| &r.key) != Some(&RowKey::Proc(key)) {
+            return;
+        }
+        let Some(snapshot) = table.snap.as_ref() else { return };
+        let known: Vec<_> = snapshot.procs.iter().map(|p| p.key()).collect();
+        let task = cx.spawn(async move |this, cx| {
+            let timer = cx.background_executor().timer(crate::inspector::details::PATIENCE);
+            let answer = wait_read(move |deadline| wait_chain::analyze(key, &known, deadline), timer).await;
+            let _ = this.update(cx, |this, cx| {
+                if let Some(a) = this.analysis.as_mut().filter(|a| a.key == key) {
+                    a.answer = Some(answer);
+                    cx.notify();
+                }
+            });
+        });
+        self.analysis = Some(Box::new(Analysis { key, answer: None, task }));
+        cx.notify();
+    }
+
+    /// Check Windows as well as the table. A frozen snapshot may still contain a blocker that exited (54).
+    pub(crate) fn show_blocker(&mut self, subject: ProcKey, key: ProcKey, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(a) = self.analysis.as_mut().filter(|a| a.key == subject) else { return };
+        a.task = cx.spawn_in(window, async move |this, cx| {
+            let timer = cx.background_executor().timer(crate::inspector::details::PATIENCE);
+            let result = wait_read(move |_| wait_chain::verify(key), timer).await;
+            let _ = this.update_in(cx, |this, window, cx| {
+                if this.table.read(cx).delegate().selected_row().map(|r| &r.key) != Some(&RowKey::Proc(subject)) {
+                    return;
+                }
+                if let Err(e) = result {
+                    window.push_notification(Notification::info(text::wait_error(e)), cx);
+                } else if !this.reveal_process(key, window, cx) {
+                    window.push_notification(Notification::info(text::gone_from_list(&text::pid_label(key.pid))), cx);
+                }
+            });
+        });
     }
 
     /// Ctrl+C: the name of the selected row, or the names of the selected rows.
@@ -1173,7 +1282,7 @@ impl Render for ProcessesView {
             });
             // the colours are known from the first frame; a view without them has nothing to draw
             self.look.map(|look| {
-                let panel = Panel { content: &content, look: &look, icon, curves, caches: &self.curve_caches };
+                let panel = Panel { content: &content, look: &look, icon, curves, caches: &self.curve_caches, analysis: self.analysis.as_deref() };
                 (look, card_view::panel(panel, cx))
             })
         });

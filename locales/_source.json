@@ -2476,5 +2476,125 @@
   "key": "Background recording is unavailable. HyperTask will stay open.",
   "tr": "Background recording is unavailable. HyperTask will stay open.",
   "en": "Background recording is unavailable. HyperTask will stay open."
+ },
+ {
+  "id": "40641535",
+  "key": "Analyze wait chain",
+  "tr": "Analyze wait chain",
+  "en": "Analyze wait chain"
+ },
+ {
+  "id": "0d0da44d",
+  "key": "Some threads or waits could not be checked.",
+  "tr": "Some threads or waits could not be checked.",
+  "en": "Some threads or waits could not be checked."
+ },
+ {
+  "id": "da11a84a",
+  "key": "Windows found no blocked threads.",
+  "tr": "Windows found no blocked threads.",
+  "en": "Windows found no blocked threads."
+ },
+ {
+  "id": "2c99787e",
+  "key": "Deadlock detected",
+  "tr": "Deadlock detected",
+  "en": "Deadlock detected"
+ },
+ {
+  "id": "881b0a8b",
+  "key": "Thread {tid} is waiting",
+  "tr": "Thread {tid} is waiting",
+  "en": "Thread {tid} is waiting"
+ },
+ {
+  "id": "4aa0233e",
+  "key": "Windows denied access. Administrator rights may be required.",
+  "tr": "Windows denied access. Administrator rights may be required.",
+  "en": "Windows denied access. Administrator rights may be required."
+ },
+ {
+  "id": "77edf6f3",
+  "key": "The process has exited or its PID was reused.",
+  "tr": "The process has exited or its PID was reused.",
+  "en": "The process has exited or its PID was reused."
+ },
+ {
+  "id": "6da93067",
+  "key": "Windows could not read the wait chain.",
+  "tr": "Windows could not read the wait chain.",
+  "en": "Windows could not read the wait chain."
+ },
+ {
+  "id": "e7ad3738",
+  "key": "Wait chain analysis timed out.",
+  "tr": "Wait chain analysis timed out.",
+  "en": "Wait chain analysis timed out."
+ },
+ {
+  "id": "1986eb0f",
+  "key": "Critical section",
+  "tr": "Critical section",
+  "en": "Critical section"
+ },
+ {
+  "id": "d11a5fe4",
+  "key": "Mutex",
+  "tr": "Mutex",
+  "en": "Mutex"
+ },
+ {
+  "id": "58647846",
+  "key": "Window message",
+  "tr": "Window message",
+  "en": "Window message"
+ },
+ {
+  "id": "699c757b",
+  "key": "ALPC call",
+  "tr": "ALPC call",
+  "en": "ALPC call"
+ },
+ {
+  "id": "5fe8475e",
+  "key": "COM call",
+  "tr": "COM call",
+  "en": "COM call"
+ },
+ {
+  "id": "805ca42a",
+  "key": "COM activation",
+  "tr": "COM activation",
+  "en": "COM activation"
+ },
+ {
+  "id": "b31aef51",
+  "key": "Waiting for thread",
+  "tr": "Waiting for thread",
+  "en": "Waiting for thread"
+ },
+ {
+  "id": "504b56da",
+  "key": "Waiting for process",
+  "tr": "Waiting for process",
+  "en": "Waiting for process"
+ },
+ {
+  "id": "cd725ac5",
+  "key": "Socket I/O",
+  "tr": "Socket I/O",
+  "en": "Socket I/O"
+ },
+ {
+  "id": "67318e20",
+  "key": "SMB I/O",
+  "tr": "SMB I/O",
+  "en": "SMB I/O"
+ },
+ {
+  "id": "0b474f36",
+  "key": "Other wait",
+  "tr": "Other wait",
+  "en": "Other wait"
  }
 ]

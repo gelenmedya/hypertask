@@ -144,7 +144,12 @@ CPU and 120 MB.
   first, as for ending. While they are read the lines say "Reading…"; a copy waits for them instead of copying
   that. A protected or another user's process gives "Not available" unelevated. The handle count is the snapshot's
   (read every second), not a separate call. Ctrl+C copies the name (the names, for several rows), Ctrl+Shift+C
-  everything the inspector says. The curves are the table cells' own 30 seconds, not a minute.
+  the process details. The curves are the table cells' own 30 seconds, not a minute.
+  For one process, **Analyze wait chain** asks Windows once which threads are blocked and flags any deadlock
+  it reports. Click a linked PID to select the blocking process. Both the selected process and the link are
+  checked against their creation times. Some waits require administrator rights. The read runs off the UI
+  thread, times out after five seconds and shows up to 24 chains across the first 1,024 threads. Click the
+  button again for a fresh reading.
 
 The Network column counts each process's traffic from an ETW session on the Microsoft-Windows-Kernel-Network
 provider (TCP and UDP send and receive, IPv4 and IPv6), as Resource Monitor does (`src/win/netetw.rs`). Traffic that

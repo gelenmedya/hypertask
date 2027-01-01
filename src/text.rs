@@ -876,6 +876,46 @@ pub fn field_read() -> &'static str {
 pub fn field_write() -> &'static str {
     t!("Write")
 }
+pub fn analyze_wait() -> &'static str {
+    t!("Analyze wait chain")
+}
+pub fn wait_partial() -> &'static str {
+    t!("Some threads or waits could not be checked.")
+}
+pub fn wait_none() -> &'static str {
+    t!("Windows found no blocked threads.")
+}
+pub fn wait_cycle() -> &'static str {
+    t!("Deadlock detected")
+}
+pub fn waiting_thread(tid: u32) -> String {
+    fill(t!("Thread {tid} is waiting"), &[("tid", &tid.to_string())])
+}
+pub fn wait_error(value: crate::win::wait_chain::Failure) -> &'static str {
+    use crate::win::wait_chain::Failure;
+    match value {
+        Failure::Denied => t!("Windows denied access. Administrator rights may be required."),
+        Failure::Gone => t!("The process has exited or its PID was reused."),
+        Failure::Unavailable => t!("Windows could not read the wait chain."),
+        Failure::Timeout => t!("Wait chain analysis timed out."),
+    }
+}
+pub fn wait_kind(value: crate::win::wait_chain::Kind) -> &'static str {
+    use crate::win::wait_chain::Kind;
+    match value {
+        Kind::CriticalSection => t!("Critical section"),
+        Kind::Mutex => t!("Mutex"),
+        Kind::Message => t!("Window message"),
+        Kind::Alpc => t!("ALPC call"),
+        Kind::Com => t!("COM call"),
+        Kind::Activation => t!("COM activation"),
+        Kind::Thread => t!("Waiting for thread"),
+        Kind::Process => t!("Waiting for process"),
+        Kind::Socket => t!("Socket I/O"),
+        Kind::Smb => t!("SMB I/O"),
+        Kind::Other => t!("Other wait"),
+    }
+}
 pub fn reading() -> &'static str {
     t!("Reading…")
 }

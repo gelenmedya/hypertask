@@ -22,3 +22,4 @@ pub mod startup;
 pub mod sysproc;
 pub mod tray;
 pub mod usb;
+pub mod wait_chain;

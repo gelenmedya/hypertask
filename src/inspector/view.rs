@@ -1,13 +1,13 @@
 //! The inspector's face: a header, the actions, and the sections `model::sections` names for the card. It is drawn from
-//! a `Content` and nothing else, so it holds no state of its own; the drawer around it (the animation, the width, the
-//! drag handle) belongs to the Processes view.
+//! card and its optional wait chain report. The report and the drawer (animation, width and drag handle) belong to
+//! the Processes view.
 
 use std::sync::Arc;
 
 use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::menu::{DropdownMenu as _, PopupMenu};
 use gpui_kit::component::tooltip::Tooltip;
-use gpui_kit::component::{Icon, IconName, Selectable as _, Sizable as _, h_flex, v_flex};
+use gpui_kit::component::{Disableable as _, Icon, IconName, Selectable as _, Sizable as _, h_flex, v_flex};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 
@@ -32,6 +32,7 @@ pub struct Panel<'a> {
     /// The last half minute of CPU and memory, where there is a line to draw.
     pub curves: [Option<Arc<Series>>; 2],
     pub caches: &'a [PathCache; 2],
+    pub(crate) analysis: Option<&'a crate::procs::view::Analysis>,
 }
 
 fn kv(label: &str, value: impl IntoElement, look: &Look) -> Div {
@@ -64,6 +65,7 @@ pub fn panel(p: Panel, cx: &mut Context<ProcessesView>) -> AnyElement {
     for section in model::sections(c) {
         body = match (section, c) {
             (Section::Curves, _) => body.child(curves(&p)),
+            (Section::Actions, Content::Process(card)) => body.child(wait_chain(card.key, &p, cx)),
             (Section::Identity, Content::Process(card)) => body.child(identity(card, look)),
             (Section::Resources, Content::Process(card)) => {
                 body.child(heading(text::section_resources(), look)).children(
@@ -84,6 +86,71 @@ pub fn panel(p: Panel, cx: &mut Context<ProcessesView>) -> AnyElement {
         .child(div().h(px(1.)).w_full().flex_none().bg(look.palette.divider))
         .child(div().id("inspector-body").flex_1().min_h_0().overflow_y_scroll().child(body))
         .into_any_element()
+}
+
+fn wait_chain(key: crate::snapshot::ProcKey, p: &Panel, cx: &mut Context<ProcessesView>) -> Div {
+    use crate::win::wait_chain::{Failure, Node};
+
+    let analysis = p.analysis.filter(|a| a.key == key);
+    let reading = analysis.is_some_and(|a| a.answer.is_none());
+    let pal = &p.look.palette;
+    let mut body = v_flex().gap_1().pt_2().child(
+        Button::new("analyze-wait-chain")
+            .label(if reading { text::reading() } else { text::analyze_wait() })
+            .small()
+            .outline()
+            .disabled(reading)
+            .on_click(cx.listener(move |this, _, _, cx| this.analyze_wait(key, cx))),
+    );
+    let Some(answer) = analysis.and_then(|a| a.answer.as_ref()) else { return body };
+    let note = |s: &'static str| div().text_xs().text_color(pal.text_secondary).child(s);
+    let report = match answer {
+        Ok(report) => report,
+        Err(e) => return body.child(note(text::wait_error(*e))),
+    };
+    if report.denied {
+        body = body.child(note(text::wait_error(Failure::Denied)));
+    }
+    if report.incomplete {
+        body = body.child(note(text::wait_partial()));
+    }
+    if report.chains.is_empty() && !report.denied && !report.incomplete {
+        body = body.child(note(text::wait_none()));
+    }
+    for (i, chain) in report.chains.iter().enumerate() {
+        let mut rows = v_flex().gap_1().p_2().rounded_md().bg(pal.tile_bg).text_xs()
+            .child(div().font_weight(FontWeight::SEMIBOLD).child(text::waiting_thread(chain.thread)));
+        if chain.cycle {
+            rows = rows.child(div().text_color(p.look.metrics.warm).child(text::wait_cycle()));
+        }
+        if chain.nodes.is_empty() {
+            rows = rows.child(note(text::not_available()));
+        }
+        for (j, node) in chain.nodes.iter().enumerate() {
+            let id = i * 32 + j;
+            rows = match node {
+                Node::Object { kind, name } => {
+                    let kind = text::wait_kind(*kind);
+                    let label = if name.is_empty() { kind.to_string() } else { format!("{kind} · {name}") };
+                    rows.child(div().id(("wait-object", id)).truncate().text_color(pal.text_secondary)
+                        .child(label.clone())
+                        .tooltip(move |window, cx| Tooltip::new(label.clone()).build(window, cx)))
+                }
+                Node::Thread { pid, tid, jump } => {
+                    let label = if *tid == 0 { text::pid_label(*pid) } else { format!("{} · TID {tid}", text::pid_label(*pid)) };
+                    if let Some(target) = *jump {
+                        rows.child(Button::new(("wait-blocker", id)).small().ghost().label(label)
+                            .tooltip(text::show_in_processes())
+                            .on_click(cx.listener(move |this, _, window, cx| this.show_blocker(key, target, window, cx))))
+                    } else {
+                        rows.child(div().child(label))
+                    }
+                }
+            };
+        }
+        body = body.child(rows);
+    }
+    body
 }
 
 fn header(p: &Panel, cx: &mut Context<ProcessesView>) -> Div {
