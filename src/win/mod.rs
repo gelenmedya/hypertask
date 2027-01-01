@@ -9,6 +9,7 @@ pub mod hwinfo;
 pub mod icons;
 pub mod netetw;
 pub mod pdh;
+pub mod pick;
 pub mod power;
 pub mod process;
 pub mod registry;

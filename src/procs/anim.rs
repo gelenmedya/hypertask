@@ -35,6 +35,10 @@ const ENTER_FADE: f64 = 0.18;
 const WASH_HOLD: f64 = 0.9;
 /// How opaque the accent wash starts.
 pub const WASH_ALPHA: f32 = 0.12;
+/// The wash of a row the user was brought to from somewhere else on the screen: stronger and longer than a new row's,
+/// as it has to be found on a page that has only just come back.
+const POINT_OUT_HOLD: f64 = 1.8;
+const POINT_OUT_ALPHA: f32 = 0.35;
 /// A row that left fades out for this long, sliding sideways by `LEAVE_SLIDE` pixels, and is then removed.
 const LEAVE: f64 = 0.14;
 const LEAVE_SLIDE: f32 = 12.;
@@ -151,6 +155,8 @@ pub struct Animator {
     moving: HashMap<RowKey, Motion>,
     /// When a new row came.
     entering: HashMap<RowKey, f64>,
+    /// The row the user was brought to, and when.
+    pointed_out: Option<(RowKey, f64)>,
     /// When a row that ended began to fade out; it is still in the table's rows until then.
     leaving: HashMap<RowKey, f64>,
     /// Rustyfiles' Animations setting allows motion. Without it rows jump, and a new row's wash only holds and drops.
@@ -173,6 +179,7 @@ impl Animator {
     pub fn reset(&mut self) {
         self.moving.clear();
         self.entering.clear();
+        self.pointed_out = None;
         self.leaving.clear();
     }
 
@@ -183,6 +190,7 @@ impl Animator {
         let now = self.clock.now();
         self.moving.retain(|_, m| m.value(now).abs() >= SETTLED || m.velocity(now).abs() >= 0.5);
         self.entering.retain(|_, t| now - *t < WASH_HOLD);
+        self.pointed_out.take_if(|(_, t)| now - *t >= POINT_OUT_HOLD);
         let animate = self.animate;
         let gone: Vec<RowKey> =
             self.leaving.iter().filter(|(_, t)| !animate || now - **t >= LEAVE).map(|(k, _)| k.clone()).collect();
@@ -208,6 +216,11 @@ impl Animator {
         self.entering.insert(key, self.clock.now());
     }
 
+    /// Lights up a row the user was brought to. It does not fade in, for it is not new.
+    pub fn point_out(&mut self, key: RowKey) {
+        self.pointed_out = Some((key, self.clock.now()));
+    }
+
     pub fn leave(&mut self, key: RowKey) {
         if self.animate {
             self.leaving.entry(key).or_insert(self.clock.now());
@@ -225,6 +238,14 @@ impl Animator {
     /// How far a row is from its place now, in pixels (negative: above it).
     pub fn offset(&self, key: &RowKey) -> f32 {
         self.moving.get(key).map_or(0.0, |m| m.value(self.clock.now()) * ROW_H)
+    }
+
+    /// How opaque the wash of the row the user was brought to is now.
+    pub fn pointed_out_look(&self, key: &RowKey) -> Option<f32> {
+        let (_, since) = self.pointed_out.as_ref().filter(|(k, _)| k == key)?;
+        let t = ((self.clock.now() - since) / POINT_OUT_HOLD) as f32;
+        let left = if self.animate { 1.0 - ease::smoothstep(t) } else { f32::from(t < 1.0) };
+        Some(POINT_OUT_ALPHA * left)
     }
 
     /// A new row's opacity and the alpha of its wash. With animations off it is shown whole at once, and only the wash
@@ -253,7 +274,7 @@ impl Animator {
             return Busy::Frame;
         }
         let newest = self.entering.values().copied().fold(f64::MIN, f64::max);
-        if self.entering.is_empty() {
+        if self.entering.is_empty() && self.pointed_out.is_none() {
             return Busy::Idle;
         }
         if self.animate && now - newest < ENTER_FADE {
@@ -261,11 +282,12 @@ impl Animator {
         }
         // only a wash is left: a slow one, 30 frames a second show it as well as 60, and with animations off it needs
         // one frame at the end of its hold
-        let oldest = self.entering.values().copied().fold(f64::MAX, f64::min);
+        let ends = self.entering.values().map(|t| t + WASH_HOLD).chain(self.pointed_out.iter().map(|(_, t)| t + POINT_OUT_HOLD));
+        let first = ends.fold(f64::MAX, f64::min);
         if self.animate {
             Busy::After(Duration::from_millis(33))
         } else {
-            Busy::After(Duration::from_secs_f64((WASH_HOLD - (now - oldest)).max(0.0)))
+            Busy::After(Duration::from_secs_f64((first - now).max(0.0)))
         }
     }
 }
@@ -511,6 +533,26 @@ mod tests {
             a.tick(at(base, ms));
         }
         assert_eq!((a.entering_look(&k(1)), a.busy()), (None, Busy::Idle));
+    }
+
+    #[test]
+    fn a_row_pointed_out_lights_up_and_the_light_fades() {
+        let (mut a, base) = animator(true);
+        a.point_out(k(1));
+        assert_eq!(a.pointed_out_look(&k(1)), Some(POINT_OUT_ALPHA));
+        assert_eq!(a.pointed_out_look(&k(2)), None, "only that row");
+        assert_eq!(a.entering_look(&k(1)), None, "it is not a new row: it does not fade in");
+        assert_eq!(a.busy(), Busy::After(Duration::from_millis(33)));
+        for ms in (0..=2000).step_by(16) {
+            a.tick(at(base, ms));
+        }
+        assert_eq!(a.pointed_out_look(&k(1)), None);
+        assert_eq!(a.busy(), Busy::Idle);
+        // with animations off it stays as it is until one frame at the end takes it away
+        let (mut a, _) = animator(false);
+        a.point_out(k(1));
+        assert_eq!(a.pointed_out_look(&k(1)), Some(POINT_OUT_ALPHA));
+        assert_eq!(a.busy(), Busy::After(Duration::from_secs_f64(POINT_OUT_HOLD)));
     }
 
     #[test]

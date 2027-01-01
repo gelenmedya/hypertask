@@ -26,6 +26,7 @@ mod look;
 mod motion;
 mod palette;
 mod perf;
+mod pick;
 mod power;
 mod search;
 mod sensors;

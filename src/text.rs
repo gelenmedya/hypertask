@@ -948,6 +948,13 @@ pub fn hide_details() -> &'static str {
 pub fn search_this_page() -> &'static str {
     t!("Search this page")
 }
+/// The crosshair button and its command: pointing at a window to find its process.
+pub fn find_window() -> &'static str {
+    t!("Find a window's process")
+}
+pub fn find_window_tip() -> &'static str {
+    t!("Click any window on the screen to see its process in the list")
+}
 pub fn hold_ctrl() -> &'static str {
     t!("Hold Ctrl")
 }

@@ -59,6 +59,10 @@ CPU and 120 MB.
   and Windows processes, each program under its own name from its version resource, its processes folded into one
   row that adds them up. **List** and **Tree** show every process by its file name.
 - Search by name or PID prefix.
+- **Find a window's process** (the crosshair beside the search box, or the command palette): click any window on any
+  monitor, and its process is selected in the list. A frame shows which window is meant and a badge its program, PID,
+  CPU and memory. The click does not reach the program, and nothing is asked of it, so it works on one that is not
+  responding too. Esc or the right button ends it.
 - End a process, a whole app or a process tree, always after a confirmation; <kbd>Delete</kbd> ends the selected
   process. Before ending anything, the PID is checked against the process's creation time, so a PID that was reused
   since the snapshot is never ended by mistake. Critical system processes and HyperTask itself are refused.

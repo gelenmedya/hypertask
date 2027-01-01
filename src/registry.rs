@@ -17,6 +17,8 @@ pub enum Command {
     ToggleDetails,
     /// The search box of the page.
     FocusSearch,
+    /// Click any window on the screen: its process in the list.
+    FindWindow,
     RunAsAdmin,
     OpenServicesConsole,
 }
@@ -38,6 +40,7 @@ pub fn all() -> Vec<Command> {
         Command::TogglePause,
         Command::ToggleDetails,
         Command::FocusSearch,
+        Command::FindWindow,
         Command::ToggleRail,
         Command::OpenServicesConsole,
         Command::RunAsAdmin,
@@ -61,6 +64,7 @@ impl Command {
             Command::ToggleDetails if c.details_open => text::hide_details().into(),
             Command::ToggleDetails => text::show_details().into(),
             Command::FocusSearch => text::search_this_page().into(),
+            Command::FindWindow => text::find_window().into(),
             Command::RunAsAdmin => text::run_as_admin().into(),
             Command::OpenServicesConsole => text::open_services().into(),
         }
@@ -80,7 +84,11 @@ impl Command {
     /// Whether it makes sense in the window as it is: a command that would do nothing is not offered.
     pub fn available(self, c: &Context) -> bool {
         match self {
-            Command::Page(_) | Command::TogglePause | Command::ToggleRail | Command::OpenServicesConsole => true,
+            Command::Page(_)
+            | Command::TogglePause
+            | Command::ToggleRail
+            | Command::FindWindow
+            | Command::OpenServicesConsole => true,
             Command::ToggleDetails => c.page == Page::Processes,
             Command::FocusSearch => matches!(c.page, Page::Processes | Page::Services | Page::Startup | Page::Connections),
             Command::RunAsAdmin => !c.elevated,
@@ -94,6 +102,7 @@ impl Command {
             Command::ToggleRail => "sidebar navigation rail",
             Command::ToggleDetails => "inspector drawer panel",
             Command::FocusSearch => "find filter",
+            Command::FindWindow => "pick point crosshair target program app",
             Command::RunAsAdmin => "elevate uac",
             Command::OpenServicesConsole => "services.msc console",
             Command::Page(_) => "",

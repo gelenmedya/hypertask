@@ -2476,5 +2476,17 @@
   "key": "Background recording is unavailable. HyperTask will stay open.",
   "tr": "Background recording is unavailable. HyperTask will stay open.",
   "en": "Background recording is unavailable. HyperTask will stay open."
+ },
+ {
+  "id": "d775c1f0",
+  "key": "Find a window's process",
+  "tr": "Find a window's process",
+  "en": "Find a window's process"
+ },
+ {
+  "id": "02a64a8e",
+  "key": "Click any window on the screen to see its process in the list",
+  "tr": "Click any window on the screen to see its process in the list",
+  "en": "Click any window on the screen to see its process in the list"
  }
 ]

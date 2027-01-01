@@ -103,6 +103,11 @@ pub struct FreezeAll(pub bool);
 
 impl EventEmitter<FreezeAll> for ProcessesView {}
 
+/// The toolbar's crosshair was pressed: the window lets the user point at a window on the screen.
+pub struct FindWindow;
+
+impl EventEmitter<FindWindow> for ProcessesView {}
+
 /// What is being dragged while the inspector's edge is: nothing is shown for it, the width follows the pointer.
 #[derive(Clone)]
 struct EdgeDrag;
@@ -363,6 +368,23 @@ impl ProcessesView {
         self.focus_table(window, cx);
         cx.notify();
         found
+    }
+
+    /// The user pointed at a window on the screen: its process is selected as `reveal_process` does it, and its row
+    /// lights up for a moment. False when the latest snapshot has no such process: it has ended, or only just started.
+    pub fn reveal_window_owner(&mut self, pid: u32, window: &mut Window, cx: &mut Context<Self>) -> bool {
+        let key = self.table.read(cx).delegate().snap.as_ref().and_then(|s| crate::pick::process_with(s, pid));
+        let Some(key) = key else { return false };
+        let shown = self.reveal_process(key, window, cx);
+        if shown {
+            self.table.update(cx, |t, _| t.delegate_mut().anim.point_out(RowKey::Proc(key)));
+        }
+        shown
+    }
+
+    /// A program's icon, if it is loaded; otherwise it is on its way.
+    pub fn program_icon(&self, exe: &Arc<PathBuf>, cx: &mut Context<Self>) -> Option<Arc<RenderImage>> {
+        self.table.update(cx, |t, _| t.delegate_mut().icons.get(exe))
     }
 
     /// What the machine is, for the inspector's "This PC" card.
@@ -1279,6 +1301,14 @@ impl Render for ProcessesView {
                             .flex_shrink_1()
                             .prefix(Icon::new(IconName::Search).small())
                             .cleanable(true),
+                    )
+                    .child(
+                        Button::new("find-window")
+                            .icon(Icon::new(IconName::Info).path("icons/crosshair.svg"))
+                            .small()
+                            .ghost()
+                            .tooltip(format!("{}: {}", text::find_window(), text::find_window_tip()))
+                            .on_click(cx.listener(|_, _, _, cx| cx.emit(FindWindow))),
                     )
                     .when(!multi, |bar| {
                         bar.child(

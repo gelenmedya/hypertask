@@ -28,10 +28,11 @@ use crate::palette::search::{Index, ProcAction, Run, ServiceAction};
 use crate::palette::{Palette, PaletteEvent};
 use crate::gpumem::{TileView, Usage};
 use crate::perf::{self, ChartSize, PerfState};
+use crate::pick::{Picked, Picker};
 use crate::procs::columns::ColumnSet;
 use crate::procs::model::{Sort, SortKey, ViewMode};
 use crate::procs::strip::{self, Click, Hot, StripMode, StripState, Tile};
-use crate::procs::view::{Efficiency, FreezeAll, InspectorChanged, OpenDevice, OpenLocation, ProcessesView, SearchOnline, ViewChanged};
+use crate::procs::view::{Efficiency, FindWindow, FreezeAll, InspectorChanged, OpenDevice, OpenLocation, ProcessesView, SearchOnline, ViewChanged};
 use crate::rail::{self, RailState};
 use crate::registry::{self, Command};
 use crate::snapshot::Snapshot;
@@ -288,6 +289,8 @@ pub struct TaskManager {
     palette: Option<Entity<Palette>>,
     palette_ran: bool,
     palette_sub: Option<Subscription>,
+    /// The user is pointing at a window to find its process. Dropping it takes its windows off the screen.
+    picking: Option<(Entity<Picker>, Subscription)>,
     /// When the window was made: the first snapshot is waited for from then.
     born: Instant,
     /// A redraw for the skeleton's or the stall's moment is waiting on a timer.
@@ -498,6 +501,8 @@ impl TaskManager {
             }),
             // the Processes toolbar's "Freeze all"
             cx.subscribe(&processes, |this, _, ev: &FreezeAll, cx| this.set_frozen(ev.0, cx)),
+            // the Processes toolbar's crosshair
+            cx.subscribe_in(&processes, window, |this, _, _: &FindWindow, window, cx| this.find_window(window, cx)),
             // a device on the inspector's "This PC" card
             cx.subscribe_in(&processes, window, |this, _, ev: &OpenDevice, window, cx| {
                 this.open_device(ev.0, window, cx);
@@ -613,6 +618,7 @@ impl TaskManager {
             palette: None,
             palette_ran: false,
             palette_sub: None,
+            picking: None,
             born: Instant::now(),
             wait_armed: false,
             shortcut: None,
@@ -931,11 +937,74 @@ impl TaskManager {
                 self.processes.update(cx, |p, cx| p.set_inspector(open, window, cx));
             }
             Command::FocusSearch => self.focus_search(window, cx),
+            Command::FindWindow => self.find_window(window, cx),
             Command::RunAsAdmin => self.relaunch_elevated(window, cx),
             Command::OpenServicesConsole => {
                 drop(crate::blocking::run("hypertask-services-msc", crate::win::shell::open_services_console));
             }
         }
+    }
+
+    /// "Find a window's process": the user points at a window on the screen (`crate::pick`), and its process is shown in
+    /// the list.
+    fn find_window(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.picking.is_some() {
+            return;
+        }
+        let (owner, main, look) = (cx.entity().downgrade(), hwnd_of(window), self.look);
+        let picker = cx.new(|cx| Picker::new(owner, main, look, cx));
+        let sub = cx.subscribe_in(&picker, window, |this, picker, picked: &Picked, window, cx| {
+            // this window first, the picker's after it: the other way round Windows gives the keyboard to another
+            // program in between
+            picker.update(cx, |p, _| p.uncover());
+            if !matches!(picked, Picked::Left) {
+                window.activate_window();
+            }
+            let done = this.picking.take();
+            cx.spawn(async move |_, cx| cx.update(|_| drop(done))).detach();
+            if let Picked::Process(pid) = picked {
+                this.show_owner(*pid, window, cx);
+            }
+        });
+        self.picking = Some((picker, sub));
+    }
+
+    /// Selects the process of the window that was clicked. A program that has only just started is in the list within
+    /// two seconds, so it is looked for a little longer before it is said to have ended.
+    fn show_owner(&mut self, pid: u32, window: &mut Window, cx: &mut Context<Self>) {
+        self.open(Page::Processes, window, cx);
+        if self.processes.update(cx, |p, cx| p.reveal_window_owner(pid, window, cx)) {
+            return;
+        }
+        if self.frozen {
+            // the list stands still: it would never have it
+            self.set_frozen(false, cx);
+        }
+        cx.spawn_in(window, async move |this, cx| {
+            for last in [false, false, false, false, false, true] {
+                cx.background_executor().timer(Duration::from_millis(500)).await;
+                let shown = this.update_in(cx, |this, window, cx| {
+                    let shown = this.processes.update(cx, |p, cx| p.reveal_window_owner(pid, window, cx));
+                    if last && !shown {
+                        window.push_notification(Notification::info(text::already_ended(&text::pid_label(pid))), cx);
+                    }
+                    shown
+                });
+                if shown.unwrap_or(true) {
+                    break;
+                }
+            }
+        })
+        .detach();
+    }
+
+    /// The snapshot on screen, for the picker's badge.
+    pub fn latest(&self) -> Option<Arc<Snapshot>> {
+        self.last.clone()
+    }
+
+    pub fn program_icon(&self, exe: &Arc<std::path::PathBuf>, cx: &mut Context<Self>) -> Option<Arc<RenderImage>> {
+        self.processes.update(cx, |p, cx| p.program_icon(exe, cx))
     }
 
     pub fn toggle_rail(&mut self, cx: &mut Context<Self>) {
@@ -1819,8 +1888,8 @@ fn page_index(page: Page) -> usize {
     Page::ALL.iter().position(|p| *p == page).unwrap_or(0)
 }
 
-/// The window's HWND (0 elsewhere or without one), for HyperGlass.
-fn hwnd_of(window: &Window) -> isize {
+/// The window's HWND (0 elsewhere or without one), for HyperGlass and the picker.
+pub fn hwnd_of(window: &Window) -> isize {
     use raw_window_handle::{HasWindowHandle, RawWindowHandle};
     match HasWindowHandle::window_handle(window).map(|h| h.as_raw()) {
         Ok(RawWindowHandle::Win32(h)) => h.hwnd.get(),

@@ -620,6 +620,7 @@ impl TableDelegate for ProcTable {
         let off = key.map_or(0.0, |k| self.anim.offset(k));
         let entering = key.and_then(|k| self.anim.entering_look(k));
         let leaving = key.and_then(|k| self.anim.leaving_look(k));
+        let pointed_out = key.and_then(|k| self.anim.pointed_out_look(k));
         let accent = self.palette.accent;
         div()
             .id(("row", row_ix))
@@ -629,6 +630,8 @@ impl TableDelegate for ProcTable {
                 el.opacity(opacity).when(wash > 0.0, |el| el.bg(accent.opacity(wash)))
             })
             .when_some(leaving, |el, (opacity, slide)| el.relative().left(px(slide)).opacity(opacity))
+            // a layer of its own under the cells: this row is the selected one, whose background the table sets itself
+            .when_some(pointed_out, |el, wash| el.relative().child(div().absolute().inset_0().bg(accent.opacity(wash))))
             .on_mouse_move(cx.listener(move |table, _: &MouseMoveEvent, _, _| table.delegate_mut().pointer_over(row_ix)))
             .on_click(cx.listener(move |table, e: &ClickEvent, _, cx| {
                 let m = e.modifiers();
@@ -1085,6 +1088,15 @@ mod tests {
         assert!(t.reveal(ProcKey { pid: 2, start_time: 2 }));
         assert!(t.rows.iter().any(|r| r.key == key(2)));
         assert_eq!(t.selection.cursor(), Some(&key(2)));
+        // the same for a window that was pointed at, of which only the PID is known, while a search hides it
+        t.view.expanded_apps.clear();
+        t.view.filter = "nothing like it".into();
+        t.refresh(Cause::Reset);
+        assert!(t.rows.is_empty());
+        let owner = crate::pick::process_with(t.snap.as_ref().unwrap(), 1).unwrap();
+        assert!(t.reveal(owner));
+        assert_eq!(t.selection.cursor(), Some(&key(1)));
+        assert_eq!(crate::pick::process_with(t.snap.as_ref().unwrap(), 3), None, "it has ended");
     }
 
     #[test]
