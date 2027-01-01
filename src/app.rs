@@ -838,7 +838,8 @@ impl TaskManager {
     fn command_context(&self) -> registry::Context {
         registry::Context {
             page: self.page,
-            paused: self.charts.paused(),
+            // The command toggles Freeze all. A Ctrl hold can end while the palette is open.
+            paused: self.frozen,
             rail_collapsed: self.rail_collapsed,
             details_open: self.inspector.0,
             elevated: self.elevated,
