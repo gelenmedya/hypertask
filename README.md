@@ -293,6 +293,11 @@ from the same page at any time. **Open** on that page starts it with rustyfiles'
 Task Manager (its right-click menu and Start) open HyperTask, turn on **Open HyperTask instead of Windows' Task
 Manager** in rustyfiles' settings.
 
+For the Windows taskbar menu, use **Task Manager and settings** in HyperTask's title bar. On installations with a
+`current` folder pointing to this version, **Replace Task Manager** uses that stable path across updates. If you
+enabled the replacement before this change, use **Restore Task Manager** and then **Replace Task Manager** once
+to switch paths. HyperTask never changes the replacement automatically at startup.
+
 **Without rustyfiles.** Download `hypertask-<version>-x64.zip` (or `-arm64`) from the
 [latest release](https://github.com/gelenmedya/hypertask/releases/latest), each with its `.sha256` beside it, unzip it
 anywhere and run `hypertask.exe`. When rustyfiles' settings are there it still takes their look; without them it

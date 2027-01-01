@@ -73,12 +73,18 @@ pub fn replace() -> Result<(), String> {
     if let Replacement::Other { value } = &state {
         return Err(format!("the Task Manager replacement already points at {value}"));
     }
-    if !needs_write(&state, &self_exe_string()) {
+    let exe = std::env::current_exe().map_err(|e| e.to_string())?;
+    let exe = replacement_target(&exe, std::env::var_os("LOCALAPPDATA").as_deref().map(Path::new));
+    let data = debugger_data(&exe).ok_or_else(|| "HyperTask's path cannot be used as the replacement".to_string())?;
+    if !needs_write(&state, &data) {
         return Ok(());
     }
-    let exe = std::env::current_exe().map_err(|e| e.to_string())?;
-    let data = debugger_data(&exe).ok_or_else(|| "HyperTask's path cannot be used as the replacement".to_string())?;
     set_debugger(&data).map_err(|e| format!("writing the Task Manager replacement failed (error {})", e.0))
+}
+
+// Use the same verified installation as the shortcut. Older and portable installs have no junction (88).
+fn replacement_target(exe: &Path, local: Option<&Path>) -> std::path::PathBuf {
+    local.and_then(|base| super::shortcut::stable_target(exe, base)).unwrap_or_else(|| exe.to_owned())
 }
 
 /// Whether `replace` has to write the value to make the switch true: there is no value, or the value is ours
@@ -344,6 +350,39 @@ fn query_string(key: HKEY, name: &str) -> Option<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_installed_target_survives_a_version_change() {
+        use std::fs;
+        let local = std::env::temp_dir().join(format!("hypertask replacement {}", std::process::id()));
+        fs::create_dir(&local).unwrap();
+        let addon = local.join(r"rustyfiles-addons\hypertask");
+        let first = addon.join(r"0.3.1\hypertask.exe");
+        let next = addon.join(r"0.3.2\hypertask.exe");
+        for exe in [&first, &next] {
+            fs::create_dir_all(exe.parent().unwrap()).unwrap();
+            fs::write(exe, b"test").unwrap();
+        }
+        let current = addon.join("current");
+        let link = |version| {
+            assert!(std::process::Command::new("cmd").current_dir(&addon)
+                .args(["/d", "/c", "mklink", "/J", "current", version]).output().unwrap().status.success());
+        };
+        assert_eq!(replacement_target(&first, Some(&local)), first);
+        link("0.3.1");
+        let chosen = replacement_target(&first, Some(&local));
+        let saved = Replacement::Ours { path: debugger_data(&chosen).unwrap() };
+        assert!(!needs_write(&saved, &debugger_data(&chosen).unwrap()));
+        assert_eq!(replacement_target(&next, Some(&local)), next);
+        assert_eq!(replacement_target(&first, None), first);
+        fs::remove_dir(&current).unwrap();
+        link("0.3.2");
+        fs::remove_file(&first).unwrap();
+        let follows_update = chosen.canonicalize().ok() == Some(next.canonicalize().unwrap());
+        fs::remove_dir(&current).unwrap();
+        fs::remove_dir_all(&local).unwrap();
+        assert!(follows_update, "the selected path must still open the installed version");
+    }
 
     #[test]
     fn the_debugger_data_is_the_quoted_path() {

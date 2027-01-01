@@ -159,7 +159,7 @@ fn read_link(path: &Path) -> anyhow::Result<(PathBuf, u16)> {
 }
 
 /// The add-on's current folder moves with updates (42). Use it only when it leads to this copy.
-fn stable_target(exe: &Path, local: &Path) -> Option<PathBuf> {
+pub(super) fn stable_target(exe: &Path, local: &Path) -> Option<PathBuf> {
     let addon = local.join(r"rustyfiles-addons\hypertask");
     if !is_ours(exe) || !exe.parent()?.parent()?.as_os_str().eq_ignore_ascii_case(addon.as_os_str()) {
         return None;
