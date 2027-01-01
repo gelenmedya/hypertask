@@ -6,7 +6,7 @@
 use crate::registry::Command;
 use crate::snapshot::{ProcKey, Snapshot};
 use crate::text;
-use crate::win::services::State;
+use crate::win::services::{Action, StartType, State};
 
 /// What a result stands for.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -38,8 +38,9 @@ pub struct Entry {
     pid: Option<u32>,
     /// Breaks a tie: the busier process first.
     weight: f32,
-    /// A service's state, for the actions it offers.
+    /// A service's state and startup type, for the actions it offers.
     pub state: Option<State>,
+    start: Option<StartType>,
 }
 
 /// A service as the palette needs to know it.
@@ -48,6 +49,7 @@ pub struct ServiceInfo {
     pub name: String,
     pub display: String,
     pub state: State,
+    pub start: Option<StartType>,
 }
 
 /// What a process result can be asked to do, as the table's own actions have it.
@@ -106,14 +108,15 @@ impl Entry {
             .map(|(a, name)| (Run::Process(*k, a), name.to_string()))
             .collect(),
             Target::Service(n) => {
-                let running = self.state == Some(State::Running);
-                let stopped = self.state == Some(State::Stopped);
+                let can = |action: Action| self.state.is_some_and(|state| action.allowed(state, self.start));
                 let mut v = vec![(ServiceAction::Show, text::show_in_services())];
-                if stopped {
+                if can(Action::Start) {
                     v.push((ServiceAction::Start, text::service_start()));
                 }
-                if running {
+                if can(Action::Stop) {
                     v.push((ServiceAction::Stop, text::service_stop()));
+                }
+                if can(Action::Restart) {
                     v.push((ServiceAction::Restart, text::service_restart()));
                 }
                 v.into_iter().map(|(a, name)| (Run::Service(n.clone(), a), name.to_string())).collect()
@@ -146,6 +149,7 @@ impl Index {
                 pid: None,
                 weight: 0.0,
                 state: None,
+                start: None,
             });
         }
         for p in snap.into_iter().flat_map(|s| s.procs.iter()) {
@@ -163,6 +167,7 @@ impl Index {
                 pid: Some(p.pid),
                 weight: p.cpu,
                 state: None,
+                start: None,
             });
         }
         for s in services {
@@ -175,6 +180,7 @@ impl Index {
                 pid: None,
                 weight: 0.0,
                 state: Some(s.state),
+                start: s.start,
             });
         }
         Self { entries }
@@ -385,7 +391,7 @@ mod tests {
             ("Spooler", "Print Spooler"),
             ("msiserver", "Windows Installer"),
         ]
-        .map(|(name, display)| ServiceInfo { name: name.into(), display: display.into(), state: State::Running });
+        .map(|(name, display)| ServiceInfo { name: name.into(), display: display.into(), state: State::Running, start: None });
         let idx = Index::build(&[], None, &services);
         let hits = titles(&idx.search("in"));
         assert_eq!(hits[0], "Windows Installer", "{hits:?}");
@@ -453,7 +459,7 @@ mod tests {
         let procs: Vec<ProcInfo> = (0..40).map(|i| proc(i + 1, i as u64, &format!("worker{i}.exe"), None, i as f32)).collect();
         let s = snap(procs);
         let services: Vec<ServiceInfo> = (0..30)
-            .map(|i| ServiceInfo { name: format!("svc{i}"), display: format!("Worker service {i}"), state: State::Running })
+            .map(|i| ServiceInfo { name: format!("svc{i}"), display: format!("Worker service {i}"), state: State::Running, start: None })
             .collect();
         let idx = Index::build(&cmds(), Some(&s), &services);
         let hits = idx.search("worker");
@@ -463,7 +469,7 @@ mod tests {
 
     #[test]
     fn a_service_is_found_by_its_display_name_and_by_its_key_name() {
-        let services = vec![ServiceInfo { name: "wuauserv".into(), display: "Windows Update".into(), state: State::Stopped }];
+        let services = vec![ServiceInfo { name: "wuauserv".into(), display: "Windows Update".into(), state: State::Stopped, start: None }];
         let idx = Index::build(&[], None, &services);
         assert_eq!(idx.search("update").len(), 1);
         assert_eq!(idx.search("wuau").len(), 1);
@@ -486,7 +492,9 @@ mod tests {
 
     #[test]
     fn a_service_offers_only_what_its_state_allows() {
-        let svc = |state| vec![ServiceInfo { name: "Spooler".into(), display: "Print Spooler".into(), state }];
+        let svc = |state| vec![ServiceInfo {
+            name: "Spooler".into(), display: "Print Spooler".into(), state, start: Some(StartType::Manual),
+        }];
         let acts = |state| {
             let idx = Index::build(&[], None, &svc(state));
             idx.search("spool")[0].actions().into_iter().map(|(r, _)| r).collect::<Vec<_>>()

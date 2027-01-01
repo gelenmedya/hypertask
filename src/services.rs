@@ -134,6 +134,15 @@ impl ServiceTable {
         let name = self.selected.as_ref()?;
         self.rows.iter().find(|s| &s.name == name)
     }
+
+    fn palette_list(&self) -> Vec<crate::palette::search::ServiceInfo> {
+        self.all
+            .iter()
+            .map(|s| crate::palette::search::ServiceInfo {
+                name: s.name.clone(), display: s.display.clone(), state: s.state, start: s.start,
+            })
+            .collect()
+    }
 }
 
 /// The selection follows the selected service to its new row without scrolling, as in the process table.
@@ -211,10 +220,10 @@ impl TableDelegate for ServiceTable {
         let Some(s) = self.rows.get(row_ix) else {
             return menu;
         };
-        let running = s.state == State::Running;
-        menu.menu_with_disabled(text::service_start(), Box::new(StartService), s.state != State::Stopped)
-            .menu_with_disabled(text::service_stop(), Box::new(StopService), !running)
-            .menu_with_disabled(text::service_restart(), Box::new(RestartService), !running)
+        let can = |action: Action| action.allowed(s.state, s.start);
+        menu.menu_with_disabled(text::service_start(), Box::new(StartService), !can(Action::Start))
+            .menu_with_disabled(text::service_stop(), Box::new(StopService), !can(Action::Stop))
+            .menu_with_disabled(text::service_restart(), Box::new(RestartService), !can(Action::Restart))
             .separator()
             .menu_with_disabled(text::start_set_automatic(), Box::new(StartAutomatic), s.start.is_none_or(|t| t == StartType::Automatic))
             .menu_with_disabled(text::start_set_manual(), Box::new(StartManual), s.start.is_none_or(|t| t == StartType::Manual))
@@ -406,13 +415,7 @@ impl ServicesView {
     /// The services read last, for the command palette: none until the tab has been open once, as the list is read
     /// only while it is shown.
     pub fn palette_list(&self, cx: &App) -> Vec<crate::palette::search::ServiceInfo> {
-        self.table
-            .read(cx)
-            .delegate()
-            .all
-            .iter()
-            .map(|s| crate::palette::search::ServiceInfo { name: s.name.clone(), display: s.display.clone(), state: s.state })
-            .collect()
+        self.table.read(cx).delegate().palette_list()
     }
 
     /// The command palette chose a service: it is selected in the list, with the search cleared. False when it is
@@ -498,6 +501,9 @@ impl ServicesView {
 
     pub(crate) fn run(&mut self, action: Action, window: &mut Window, cx: &mut Context<Self>) {
         let Some(s) = self.selected(cx) else { return };
+        if !action.allowed(s.state, s.start) {
+            return;
+        }
         let (name, display) = (s.name.clone(), s.display.clone());
         let elevated = self.elevated;
         let job = crate::blocking::run("hypertask-service", move || crate::win::services::control(&name, action));
@@ -629,7 +635,7 @@ impl ServicesView {
 impl Render for ServicesView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let selected = self.selected(cx);
-        let state = selected.as_ref().map(|s| s.state);
+        let can = |action: Action| selected.as_ref().is_some_and(|s| action.allowed(s.state, s.start));
         // what the list area says: the rows, a skeleton while the first read is on its way, or why there are none
         let waited = self.waiting_since.map_or(Duration::ZERO, |t| t.elapsed());
         let (rows, query) = {
@@ -725,7 +731,7 @@ impl Render for ServicesView {
                             .label(text::service_restart())
                             .small()
                             .outline()
-                            .disabled(state != Some(State::Running))
+                            .disabled(!can(Action::Restart))
                             .on_click(cx.listener(|this, _, w, cx| this.restart(&RestartService, w, cx))),
                     )
                     .child(
@@ -733,7 +739,7 @@ impl Render for ServicesView {
                             .label(text::service_stop())
                             .small()
                             .outline()
-                            .disabled(state != Some(State::Running))
+                            .disabled(!can(Action::Stop))
                             .on_click(cx.listener(|this, _, w, cx| this.stop(&StopService, w, cx))),
                     )
                     .child(
@@ -741,7 +747,7 @@ impl Render for ServicesView {
                             .label(text::service_start())
                             .small()
                             .primary()
-                            .disabled(state != Some(State::Stopped))
+                            .disabled(!can(Action::Start))
                             .on_click(cx.listener(|this, _, w, cx| this.start(&StartService, w, cx))),
                     ),
             )
@@ -771,6 +777,30 @@ mod tests {
             selected: None,
             palette: Palette::dark(None),
         }
+    }
+
+    #[test]
+    fn a_disabled_service_cannot_be_restarted_or_started() {
+        use crate::palette::search::{Index, Run, ServiceAction};
+        use crate::win::services::StartType;
+
+        let mut t = table();
+        let actions = |t: &ServiceTable| {
+            let index = Index::build(&[], None, &t.palette_list());
+            index.search("spooler")[0].actions().into_iter().map(|(r, _)| r).collect::<Vec<_>>()
+        };
+        let action = |a| Run::Service("Spooler".into(), a);
+        assert!(!actions(&t).contains(&action(ServiceAction::Restart)));
+        t.all[2].start = Some(StartType::Automatic);
+        assert!(actions(&t).contains(&action(ServiceAction::Restart)));
+        t.all[2].start = Some(StartType::Disabled);
+        let running = actions(&t);
+        assert!(running.contains(&action(ServiceAction::Stop)));
+        assert!(!running.contains(&action(ServiceAction::Restart)));
+        t.all[2].state = State::Stopped;
+        assert!(!actions(&t).contains(&action(ServiceAction::Start)));
+        t.all[2].start = Some(StartType::Manual);
+        assert!(actions(&t).contains(&action(ServiceAction::Start)));
     }
 
     #[test]

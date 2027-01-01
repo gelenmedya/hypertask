@@ -5,7 +5,7 @@
 use std::collections::HashMap;
 use std::time::{Duration, Instant};
 
-use windows::Win32::Foundation::{ERROR_ACCESS_DENIED, ERROR_MORE_DATA};
+use windows::Win32::Foundation::{ERROR_ACCESS_DENIED, ERROR_MORE_DATA, ERROR_SERVICE_DISABLED};
 use windows::Win32::System::Services::{
     ChangeServiceConfigW, ENUM_SERVICE_TYPE, SERVICE_AUTO_START, SERVICE_CHANGE_CONFIG, SERVICE_DEMAND_START,
     SERVICE_DISABLED, SERVICE_ERROR, SERVICE_START_TYPE,
@@ -228,21 +228,26 @@ pub fn resolve_groups(groups: &mut GroupCache, names: &[String], alive: &[String
 
 fn group_of(scm: &Handle, name: &str) -> Option<Config> {
     let svc = open(scm, name, SERVICE_QUERY_CONFIG).ok()?;
+    read_config(&svc).ok()
+}
+
+fn read_config(svc: &Handle) -> Result<Config, ServiceError> {
     let mut needed = 0u32;
-    let _ = unsafe { QueryServiceConfigW(svc.0, None, 0, &mut needed) };
+    let probe = unsafe { QueryServiceConfigW(svc.0, None, 0, &mut needed) };
     if needed == 0 {
-        return None;
+        probe?;
+        return Err(ServiceError::Other(crate::text::not_available().into()));
     }
     let mut buf = vec![0u64; (needed as usize).div_ceil(8)];
     let cfg = buf.as_mut_ptr().cast::<QUERY_SERVICE_CONFIGW>();
-    unsafe { QueryServiceConfigW(svc.0, Some(cfg), needed, &mut needed) }.ok()?;
+    unsafe { QueryServiceConfigW(svc.0, Some(cfg), needed, &mut needed) }?;
     let cfg = unsafe { &*cfg };
     let path = unsafe { cfg.lpBinaryPathName.to_string() }.unwrap_or_default();
     let group = svchost_group(&path).or_else(|| {
         let g = unsafe { cfg.lpLoadOrderGroup.to_string() }.unwrap_or_default();
         (!g.trim().is_empty()).then(|| g.trim().to_string())
     });
-    Some(Config { group, start: StartType::from_raw(cfg.dwStartType.0) })
+    Ok(Config { group, start: StartType::from_raw(cfg.dwStartType.0) })
 }
 
 /// Changes when a service starts (Services' "Startup type"). Needs administrator rights for most services: the error
@@ -285,14 +290,38 @@ pub enum Action {
     Restart,
 }
 
+impl Action {
+    /// Disabling startup leaves a running service alive. A deliberate Stop is still possible.
+    pub fn allowed(self, state: State, start: Option<StartType>) -> bool {
+        match self {
+            Self::Start => state == State::Stopped && start != Some(StartType::Disabled),
+            Self::Stop => state == State::Running,
+            Self::Restart => state == State::Running && matches!(start, Some(StartType::Manual | StartType::Automatic)),
+        }
+    }
+}
+
+fn stop_for_restart(config: Result<Config, ServiceError>, stop: impl FnOnce() -> Result<(), ServiceError>) -> Result<(), ServiceError> {
+    match config?.start {
+        StartType::Automatic | StartType::Manual => stop(),
+        StartType::Disabled => Err(windows::core::Error::from(ERROR_SERVICE_DISABLED.to_hresult()).into()),
+        StartType::Other => Err(ServiceError::Other(crate::text::not_available().into())),
+    }
+}
+
 pub fn control(name: &str, action: Action) -> Result<(), ServiceError> {
     let scm = manager(SC_MANAGER_CONNECT)?;
-    let svc = open(&scm, name, SERVICE_START | SERVICE_STOP | SERVICE_QUERY_STATUS)?;
+    let mut access = SERVICE_START | SERVICE_STOP | SERVICE_QUERY_STATUS;
+    if action == Action::Restart {
+        access |= SERVICE_QUERY_CONFIG;
+    }
+    let svc = open(&scm, name, access)?;
     match action {
         Action::Start => start(&svc),
         Action::Stop => stop(&svc),
         Action::Restart => {
-            stop(&svc)?;
+            // Startup type can change outside the app. Check this same handle just before the stop.
+            stop_for_restart(read_config(&svc), || stop(&svc))?;
             // a service may take its time to stop; give it half a minute, as Services does
             let until = Instant::now() + Duration::from_secs(30);
             while current_state(&svc)? != State::Stopped {
@@ -326,6 +355,24 @@ fn current_state(svc: &Handle) -> Result<State, ServiceError> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn restart_checks_the_current_configuration_before_stopping() {
+        let config = |start| Ok(Config { group: None, start });
+        for start in [StartType::Disabled, StartType::Other] {
+            assert!(stop_for_restart(config(start), || panic!("unexpected stop")).is_err());
+        }
+        let denied = Err(ServiceError::AccessDenied);
+        assert_eq!(stop_for_restart(denied, || panic!("unexpected stop")), Err(ServiceError::AccessDenied));
+        for start in [StartType::Automatic, StartType::Manual] {
+            let mut stopped = false;
+            stop_for_restart(config(start), || {
+                stopped = true;
+                Ok(())
+            }).unwrap();
+            assert!(stopped);
+        }
+    }
 
     #[test]
     fn the_svchost_group_comes_from_the_command_line() {
