@@ -99,6 +99,21 @@ pub fn is_adapter(luid: &str, counter: &str) -> bool {
         && counter[luid.len()] == b'_'
 }
 
+/// The names of the adapters the counters list now, when they are not the ones in `listed`; `None` while nothing
+/// changed. LUIDs are compared, not card names: a card that was off comes back under a new LUID. Some adapters here
+/// (an NPU, the software renderer) are never on the hardware's list, so the counters are compared with themselves. No
+/// adapter at all is a failed counter pass, not a machine that lost its cards.
+pub fn changed_adapters(listed: &[String], memory: &[GpuMemory]) -> Option<Vec<String>> {
+    let same = memory.iter().map(|m| &m.adapter).eq(listed);
+    (!memory.is_empty() && !same).then(|| memory.iter().map(|m| m.adapter.clone()).collect())
+}
+
+/// The hardware with its graphics cards listed again; `None` when the list is the same, or empty: Windows then did
+/// not answer, and the cards known so far stay.
+pub fn relisted(hw: &Hardware, gpus: Vec<Gpu>) -> Option<Hardware> {
+    (!gpus.is_empty() && hw.gpus != gpus).then(|| Hardware { gpus, ..hw.clone() })
+}
+
 /// What the GPU tile's lower half shows; a click on it moves to the next one, and the last one is kept between runs.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum TileView {
@@ -245,6 +260,38 @@ mod tests {
         assert!(!is_adapter("", "_phys_0"));
         // a LUID that is the start of another's is not it
         assert!(primary(&[gpu("x", "luid_0x00000000_0x00012", GIB)], &memory).is_none());
+    }
+
+    #[test]
+    fn a_card_that_goes_or_comes_back_changes_the_adapters() {
+        let (arc, npu) = (mem("luid_0x00000000_0x00011A35_phys_0", 0, 9), mem("luid_0x00000000_0x00011F75_phys_0", 0, 0));
+        let rtx = mem("luid_0x00000000_0x01923071_phys_0", 0, 1);
+        let both = [arc.clone(), npu.clone(), rtx.clone()];
+        let listed = changed_adapters(&[], &both).expect("the first sample");
+        assert_eq!(changed_adapters(&listed, &both), None);
+        // only the figures moved
+        assert_eq!(changed_adapters(&listed, &[arc.clone(), npu.clone(), GpuMemory { dedicated: GIB, ..rtx }]), None);
+        // the counters gave nothing this second
+        assert_eq!(changed_adapters(&listed, &[]), None);
+        // the card is switched off, then comes back with another LUID
+        let off = [arc.clone(), npu.clone()];
+        let without = changed_adapters(&listed, &off).expect("the card went");
+        assert_eq!(changed_adapters(&without, &off), None);
+        let back = [arc, npu, mem("luid_0x00000000_0x02353513_phys_0", 0, 1)];
+        assert!(changed_adapters(&without, &back).is_some());
+        assert!(changed_adapters(&listed, &back).is_some(), "off and on between two samples");
+    }
+
+    #[test]
+    fn a_new_list_of_cards_replaces_the_old_one_unless_it_is_empty() {
+        let (arc, rtx) = (gpu("Arc", "luid_0x00000000_0x00011a35", GIB / 8), gpu("RTX", "luid_0x00000000_0x01923071", DISCRETE));
+        let hw = Hardware { gpus: vec![arc.clone(), rtx.clone()], ..Default::default() };
+        assert_eq!(relisted(&hw, vec![arc.clone(), rtx.clone()]), None);
+        assert_eq!(relisted(&hw, Vec::new()), None);
+        assert_eq!(relisted(&hw, vec![arc.clone()]).unwrap().gpus, std::slice::from_ref(&arc));
+        // the same card under another LUID
+        let back = Gpu { luid: "luid_0x00000000_0x02353513".into(), ..rtx };
+        assert_eq!(relisted(&hw, vec![arc.clone(), back.clone()]).unwrap().gpus, [arc, back]);
     }
 
     #[test]

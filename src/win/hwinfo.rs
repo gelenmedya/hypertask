@@ -357,7 +357,7 @@ fn parse_memory_devices(data: &[u8]) -> MemoryTable {
     t
 }
 
-fn gpus() -> Vec<Gpu> {
+pub fn gpus() -> Vec<Gpu> {
     let Ok(factory) = (unsafe { CreateDXGIFactory1::<IDXGIFactory1>() }) else {
         return Vec::new();
     };
