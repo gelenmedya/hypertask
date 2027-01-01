@@ -15,6 +15,7 @@ pub enum Command {
     ToggleRail,
     /// The Processes page's inspector drawer.
     ToggleDetails,
+    ToggleBaseline,
     /// The search box of the page.
     FocusSearch,
     RunAsAdmin,
@@ -28,6 +29,8 @@ pub struct Context {
     pub paused: bool,
     pub rail_collapsed: bool,
     pub details_open: bool,
+    /// None until there is a snapshot to capture.
+    pub baseline: Option<bool>,
     pub elevated: bool,
 }
 
@@ -37,6 +40,7 @@ pub fn all() -> Vec<Command> {
     v.extend([
         Command::TogglePause,
         Command::ToggleDetails,
+        Command::ToggleBaseline,
         Command::FocusSearch,
         Command::ToggleRail,
         Command::OpenServicesConsole,
@@ -60,6 +64,8 @@ impl Command {
             Command::ToggleRail => text::collapse_rail().into(),
             Command::ToggleDetails if c.details_open => text::hide_details().into(),
             Command::ToggleDetails => text::show_details().into(),
+            Command::ToggleBaseline if c.baseline == Some(true) => text::clear_baseline().into(),
+            Command::ToggleBaseline => text::capture_baseline().into(),
             Command::FocusSearch => text::search_this_page().into(),
             Command::RunAsAdmin => text::run_as_admin().into(),
             Command::OpenServicesConsole => text::open_services().into(),
@@ -82,6 +88,7 @@ impl Command {
         match self {
             Command::Page(_) | Command::TogglePause | Command::ToggleRail | Command::OpenServicesConsole => true,
             Command::ToggleDetails => c.page == Page::Processes,
+            Command::ToggleBaseline => c.page == Page::Processes && c.baseline.is_some(),
             Command::FocusSearch => matches!(c.page, Page::Processes | Page::Services | Page::Startup | Page::Connections),
             Command::RunAsAdmin => !c.elevated,
         }
@@ -93,6 +100,7 @@ impl Command {
             Command::TogglePause => "freeze hold stop resume",
             Command::ToggleRail => "sidebar navigation rail",
             Command::ToggleDetails => "inspector drawer panel",
+            Command::ToggleBaseline => "baseline compare snapshot changes growth",
             Command::FocusSearch => "find filter",
             Command::RunAsAdmin => "elevate uac",
             Command::OpenServicesConsole => "services.msc console",
@@ -106,7 +114,25 @@ mod tests {
     use super::*;
 
     fn ctx() -> Context {
-        Context { page: Page::Processes, paused: false, rail_collapsed: false, details_open: false, elevated: false }
+        Context {
+            page: Page::Processes, paused: false, rail_collapsed: false, details_open: false,
+            baseline: None, elevated: false,
+        }
+    }
+
+    #[test]
+    fn baseline_command_requires_a_process_sample_and_offers_clear_after_capture() {
+        let cmd = Command::ToggleBaseline;
+        let mut c = ctx();
+        assert!(all().contains(&cmd));
+        assert!(!cmd.available(&c));
+        c.baseline = Some(false);
+        assert!(cmd.available(&c));
+        assert_eq!(cmd.title(&c), text::capture_baseline());
+        c.baseline = Some(true);
+        assert_eq!(cmd.title(&c), text::clear_baseline());
+        c.page = Page::Services;
+        assert!(!cmd.available(&c));
     }
 
     #[test]

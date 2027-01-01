@@ -25,6 +25,10 @@ pub enum Col {
     DiskRead,
     DiskWrite,
     Priority,
+    // Comparison columns never enter the normal column picker or saved layout.
+    MemoryChange,
+    HandlesChange,
+    ThreadsChange,
 }
 
 impl Col {
@@ -65,6 +69,9 @@ impl Col {
             Col::DiskRead => "read",
             Col::DiskWrite => "write",
             Col::Priority => "priority",
+            Col::MemoryChange => "memory-change",
+            Col::HandlesChange => "handles-change",
+            Col::ThreadsChange => "threads-change",
         }
     }
 
@@ -89,6 +96,9 @@ impl Col {
             Col::DiskRead => text::col_disk_read(),
             Col::DiskWrite => text::col_disk_write(),
             Col::Priority => text::priority(),
+            Col::MemoryChange => text::memory_change(),
+            Col::HandlesChange => text::handles_change(),
+            Col::ThreadsChange => text::threads_change(),
         }
     }
 
@@ -105,6 +115,7 @@ impl Col {
             Col::Threads | Col::Handles | Col::PageFaults => 90.0,
             Col::Commit | Col::PageFile => 110.0,
             Col::Priority => 120.0,
+            Col::MemoryChange | Col::HandlesChange | Col::ThreadsChange => 120.0,
         }
     }
 
@@ -125,6 +136,9 @@ impl Col {
             Col::DiskRead => SortKey::DiskRead,
             Col::DiskWrite => SortKey::DiskWrite,
             Col::Priority => SortKey::Priority,
+            Col::MemoryChange => SortKey::MemoryChange,
+            Col::HandlesChange => SortKey::HandlesChange,
+            Col::ThreadsChange => SortKey::ThreadsChange,
         }
     }
 
@@ -162,6 +176,13 @@ impl Default for ColumnSet {
 }
 
 impl ColumnSet {
+    pub fn comparison() -> Self {
+        Self {
+            order: vec![Col::Name, Col::Pid, Col::Memory, Col::MemoryChange, Col::HandlesChange, Col::ThreadsChange],
+            widths: HashMap::from([(Col::Name, 210.0), (Col::Pid, 72.0)]),
+        }
+    }
+
     pub fn cols(&self) -> &[Col] {
         &self.order
     }

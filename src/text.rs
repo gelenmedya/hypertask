@@ -16,6 +16,30 @@ pub fn app_wordmark() -> &'static str {
 pub fn tab_processes() -> &'static str {
     t!("Processes")
 }
+pub fn capture_baseline() -> &'static str {
+    t!("Capture baseline")
+}
+pub fn clear_baseline() -> &'static str {
+    t!("Clear baseline")
+}
+pub fn new_process() -> &'static str {
+    t!("New")
+}
+pub fn new_processes() -> &'static str {
+    t!("New processes")
+}
+pub fn no_new_processes() -> &'static str {
+    t!("No new processes")
+}
+pub fn memory_change() -> &'static str {
+    t!("Δ Memory")
+}
+pub fn handles_change() -> &'static str {
+    t!("Δ Handles")
+}
+pub fn threads_change() -> &'static str {
+    t!("Δ Threads")
+}
 pub fn tab_performance() -> &'static str {
     t!("Performance")
 }

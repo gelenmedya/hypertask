@@ -244,7 +244,8 @@ impl ProcessesView {
             cx.observe(&table, |this, table, cx| {
                 let d = table.read(cx).delegate();
                 let now = (d.view.mode, d.view.sort, d.columns.clone());
-                if now != this.announced {
+                // The comparison layout is temporary. Never save it as the next launch's view (#52).
+                if d.view.baseline.is_none() && now != this.announced {
                     cx.emit(ViewChanged { mode: now.0, sort: now.1, columns: now.2.clone() });
                     this.announced = now;
                 }
@@ -569,6 +570,25 @@ impl ProcessesView {
         self.table.update(cx, |t, cx| {
             let next = f(&t.delegate().columns);
             t.delegate_mut().set_columns(next);
+            t.refresh(cx);
+            sync_selection(t, cx);
+            cx.notify();
+        });
+        cx.notify();
+    }
+
+    pub fn current_sort(&self, cx: &App) -> Sort {
+        self.table.read(cx).delegate().view.sort
+    }
+
+    pub fn baseline(&self, cx: &App) -> Option<bool> {
+        let d = self.table.read(cx).delegate();
+        d.snap.as_ref().map(|_| d.view.baseline.is_some())
+    }
+
+    pub fn toggle_baseline(&mut self, cx: &mut Context<Self>) {
+        self.table.update(cx, |t, cx| {
+            t.delegate_mut().toggle_baseline();
             t.refresh(cx);
             sync_selection(t, cx);
             cx.notify();
@@ -1104,9 +1124,10 @@ impl Render for ProcessesView {
         }
         // what the list area says: the table, a skeleton while the first snapshot is on its way, or why there are no rows
         let waited = self.born.elapsed();
-        let (loaded, row_count, query, animate) = {
+        let (loaded, row_count, query, animate, new_only) = {
             let d = self.table.read(cx).delegate();
-            (d.snap.is_some(), d.rows.len(), d.view.filter.clone(), d.anim.animate())
+            let new_only = d.view.baseline.as_ref().is_some_and(|base| base.new_only);
+            (d.snap.is_some(), d.rows.len(), d.view.filter.clone(), d.anim.animate(), new_only)
         };
         let shape = empty::layout(&Facts { loaded, waited, error: None, rows: row_count, query: &query });
         if !loaded && !self.check_armed && let Some(wait) = empty::next_change(waited) {
@@ -1147,6 +1168,7 @@ impl Render for ProcessesView {
                     )),
                 )
             }
+            Body::Empty if new_only => empty::empty_state(&pal, "icons/search-x.svg", text::no_new_processes().into(), None),
             Body::Empty => empty::empty_state(&pal, "icons/search-x.svg", text::no_data().into(), None),
         };
         // what the inspector shows, made only while it is on screen: a shut drawer does no work
@@ -1180,6 +1202,7 @@ impl Render for ProcessesView {
         let width = inspector::clamp_width(self.drawer.width, f32::from(window.viewport_size().width) - 176.0);
         let d = self.table.read(cx).delegate();
         let mode = d.view.mode;
+        let comparing = d.view.baseline.is_some();
         let order_frozen = d.order_frozen;
         // a section's heading is not a process: it is never part of the selection
         let has_selection = !d.selection.is_empty();
@@ -1280,7 +1303,7 @@ impl Render for ProcessesView {
                             .prefix(Icon::new(IconName::Search).small())
                             .cleanable(true),
                     )
-                    .when(!multi, |bar| {
+                    .when(!multi && !comparing, |bar| {
                         bar.child(
                             // one segmented control: the three views are one choice, not three actions
                             h_flex()
@@ -1307,10 +1330,37 @@ impl Render for ProcessesView {
                                 .child(mode_button("mode-tree", text::mode_tree(), ViewMode::Tree)),
                         )
                     })
+                    .when(comparing && !multi, |bar| {
+                        bar.child(
+                            Button::new("baseline-new")
+                                .small()
+                                .ghost()
+                                .label(text::new_processes())
+                                .selected(new_only)
+                                .on_click(cx.listener(|this, _, _, cx| {
+                                    this.update_table(cx, |d| {
+                                        if let Some(base) = &mut d.view.baseline {
+                                            base.new_only = !base.new_only;
+                                        }
+                                    });
+                                })),
+                        )
+                    })
                     // Two ways to make the list hold still (the user, 2026-12-18): the order only, or everything.
                     .child(
                         h_flex()
                             .gap_0p5()
+                            .child(
+                                Button::new("baseline")
+                                    .small()
+                                    .ghost()
+                                    .when(!comparing || multi, |b| b.icon(Icon::new(IconName::Copy)))
+                                    .when(comparing && !multi, |b| b.label(text::clear_baseline()))
+                                    .selected(comparing)
+                                    .disabled(!loaded)
+                                    .tooltip(if comparing { text::clear_baseline() } else { text::capture_baseline() })
+                                    .on_click(cx.listener(|this, _, _, cx| this.toggle_baseline(cx))),
+                            )
                             .child(
                                 Button::new("freeze-order")
                                     .icon(Icon::new(IconName::Info).path("icons/list-ordered.svg"))
@@ -1360,14 +1410,14 @@ impl Render for ProcessesView {
                             .tooltip(text::details())
                             .on_click(cx.listener(move |this, _, window, cx| this.set_inspector(!drawer_open, window, cx))),
                     )
-                    .child(
+                    .when(!comparing, |bar| bar.child(
                         Button::new("columns")
                             .icon(Icon::new(IconName::Info).path("icons/columns-3.svg"))
                             .small()
                             .ghost()
                             .tooltip(text::columns_button())
                             .dropdown_menu(columns_menu(cx.entity().downgrade(), columns.clone())),
-                    )
+                    ))
                     .child(
                         // the secondary actions are icons with their names as tooltips (the user, 2026-12-18: the bar
                         // didn't fit unless the window was very wide); End task keeps its word
@@ -1460,7 +1510,7 @@ impl Render for ProcessesView {
                     // A right click on the header offers the Columns button's menu, as in Task Manager; the left one
                     // sorts. The strip lies over the whole header, its paddings and sort arrows included, and lets
                     // everything but the right click through to it.
-                    .when(has_header, |el| {
+                    .when(has_header && !comparing, |el| {
                         el.child(
                             div()
                                 .id("header-columns")

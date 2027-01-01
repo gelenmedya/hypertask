@@ -835,12 +835,13 @@ impl TaskManager {
     }
 
     /// What the commands depend on, as the window is now.
-    fn command_context(&self) -> registry::Context {
+    fn command_context(&self, cx: &App) -> registry::Context {
         registry::Context {
             page: self.page,
             paused: self.charts.paused(),
             rail_collapsed: self.rail_collapsed,
             details_open: self.inspector.0,
+            baseline: self.processes.read(cx).baseline(cx),
             elevated: self.elevated,
         }
     }
@@ -852,7 +853,7 @@ impl TaskManager {
             palette.update(cx, |p, cx| p.close(cx));
             return;
         }
-        let ctx = self.command_context();
+        let ctx = self.command_context(cx);
         let commands: Vec<_> =
             registry::all().into_iter().filter(|c| c.available(&ctx)).map(|c| (c, c.title(&ctx), c.shortcut())).collect();
         let services = self.services.read(cx).palette_list(cx);
@@ -926,6 +927,7 @@ impl TaskManager {
                 self.set_frozen(frozen, cx);
             }
             Command::ToggleRail => self.toggle_rail(cx),
+            Command::ToggleBaseline => self.processes.update(cx, |p, cx| p.toggle_baseline(cx)),
             Command::ToggleDetails => {
                 let open = !self.inspector.0;
                 self.processes.update(cx, |p, cx| p.set_inspector(open, window, cx));
@@ -1022,7 +1024,7 @@ impl TaskManager {
     /// A click on a tile of the Now strip: the table is sorted by its column, or, when it already is, the device opens
     /// on the Performance page.
     pub fn tile_clicked(&mut self, tile: Tile, window: &mut Window, cx: &mut Context<Self>) {
-        match strip::click(self.view.1, tile) {
+        match strip::click(self.processes.read(cx).current_sort(cx), tile) {
             Click::Sort(sort) => self.processes.update(cx, |p, cx| p.set_sort(sort, cx)),
             Click::Open => self.open_device(tile.device(self.last.as_deref()), window, cx),
         }
@@ -1639,7 +1641,7 @@ impl Render for TaskManager {
                             readings: &self.readings,
                             caches: &self.strip_caches,
                             drawing: drawing.clone(),
-                            sort: self.view.1,
+                            sort: self.processes.read(cx).current_sort(cx),
                             height: strip_h,
                             hot: std::array::from_fn(|i| self.hot[i].on()),
                             gpu_memory: self.gpu_memory.as_ref(),

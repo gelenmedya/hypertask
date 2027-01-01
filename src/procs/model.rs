@@ -62,6 +62,10 @@ pub enum SortKey {
     DiskRead,
     DiskWrite,
     Priority,
+    // Temporary comparison keys, excluded from the persisted keys in ALL.
+    MemoryChange,
+    HandlesChange,
+    ThreadsChange,
 }
 
 impl SortKey {
@@ -101,6 +105,9 @@ impl SortKey {
             SortKey::DiskRead => "read",
             SortKey::DiskWrite => "write",
             SortKey::Priority => "priority",
+            SortKey::MemoryChange => "memory-change",
+            SortKey::HandlesChange => "handles-change",
+            SortKey::ThreadsChange => "threads-change",
         }
     }
 
@@ -134,9 +141,48 @@ pub enum RowKey {
     Section(Kind),
 }
 
+/// Only the sampled counters are retained. The full identity distinguishes recycled PIDs.
+#[derive(Debug)]
+pub struct Baseline {
+    counters: HashMap<ProcKey, (u64, u32, u32)>,
+    pub new_only: bool,
+    pub mode: ViewMode,
+    pub sort: Sort,
+    pub columns: super::columns::ColumnSet,
+}
+
+impl Baseline {
+    pub fn capture(snap: &Snapshot, mode: ViewMode, sort: Sort, columns: super::columns::ColumnSet) -> Self {
+        Self {
+            counters: snap.procs.iter().map(|p| (p.key(), (p.memory, p.handles, p.threads))).collect(),
+            new_only: false,
+            mode,
+            sort,
+            columns,
+        }
+    }
+
+    fn change(&self, p: &ProcInfo) -> Option<Change> {
+        let &(memory, handles, threads) = self.counters.get(&p.key())?;
+        Some(Change {
+            memory: i128::from(p.memory) - i128::from(memory),
+            handles: i64::from(p.handles) - i64::from(handles),
+            threads: i64::from(p.threads) - i64::from(threads),
+        })
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Change {
+    pub memory: i128,
+    pub handles: i64,
+    pub threads: i64,
+}
+
 /// The counters of the optional columns (the column picker): for a group, its processes added up.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct Extra {
+    pub change: Option<Change>,
     pub threads: u64,
     pub handles: u64,
     pub page_faults: u64,
@@ -154,6 +200,7 @@ impl Extra {
 
     fn sum<'a>(members: impl IntoIterator<Item = &'a ProcInfo>) -> Self {
         members.into_iter().fold(Self::default(), |a, p| Self {
+            change: None,
             threads: a.threads + u64::from(p.threads),
             handles: a.handles + u64::from(p.handles),
             page_faults: a.page_faults.saturating_add(p.page_faults),
@@ -206,6 +253,7 @@ impl Row {
 
 #[derive(Debug, Default)]
 pub struct ViewState {
+    pub baseline: Option<Box<Baseline>>,
     pub mode: ViewMode,
     pub sort: Sort,
     /// Lowercased search text; empty shows everything.
@@ -260,6 +308,19 @@ fn cmp_rows(a: &Row, b: &Row, sort: Sort) -> Ordering {
         SortKey::DiskWrite => a.extra.write_bps.cmp(&b.extra.write_bps),
         // lowest class first; a group whose processes differ (or real-time) comes before all of them
         SortKey::Priority => priority_rank(a.priority).cmp(&priority_rank(b.priority)),
+        SortKey::MemoryChange | SortKey::HandlesChange | SortKey::ThreadsChange => {
+            // Keep newcomers below measured changes, in either direction.
+            match (a.extra.change, b.extra.change) {
+                (Some(x), Some(y)) => match sort.key {
+                    SortKey::HandlesChange => x.handles.cmp(&y.handles),
+                    SortKey::ThreadsChange => x.threads.cmp(&y.threads),
+                    _ => x.memory.cmp(&y.memory),
+                },
+                (None, Some(_)) => return Ordering::Greater,
+                (Some(_), None) => return Ordering::Less,
+                (None, None) => Ordering::Equal,
+            }
+        }
     };
     let primary = if sort.desc {
         primary.reverse()
@@ -327,7 +388,16 @@ pub fn build_rows(snap: &Snapshot, view: &ViewState) -> Vec<Row> {
                 .procs
                 .iter()
                 .filter(|p| matches(p, &view.filter))
-                .map(|p| proc_row(p, 0))
+                .filter_map(|p| {
+                    let mut row = proc_row(p, 0);
+                    if let Some(base) = &view.baseline {
+                        row.extra.change = base.change(p);
+                        if base.new_only && row.extra.change.is_some() {
+                            return None;
+                        }
+                    }
+                    Some(row)
+                })
                 .collect();
             rows.sort_by(|a, b| cmp_view(a, b, view));
             rows

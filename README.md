@@ -59,6 +59,10 @@ CPU and 120 MB.
   and Windows processes, each program under its own name from its version resource, its processes folded into one
   row that adds them up. **List** and **Tree** show every process by its file name.
 - Search by name or PID prefix.
+- **Capture baseline** in the toolbar or command palette (<kbd>Ctrl</kbd>+<kbd>K</kbd>) compares live processes
+  with the current sample. Sort by the change in memory, handles or threads, or choose **New processes** to
+  see only those started since capture. **Clear baseline** drops the sample from memory and restores your
+  previous view, columns and sort order.
 - End a process, a whole app or a process tree, always after a confirmation; <kbd>Delete</kbd> ends the selected
   process. Before ending anything, the PID is checked against the process's creation time, so a PID that was reused
   since the snapshot is never ended by mistake. Critical system processes and HyperTask itself are refused.

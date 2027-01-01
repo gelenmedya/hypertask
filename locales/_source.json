@@ -2476,5 +2476,53 @@
   "key": "Background recording is unavailable. HyperTask will stay open.",
   "tr": "Background recording is unavailable. HyperTask will stay open.",
   "en": "Background recording is unavailable. HyperTask will stay open."
+ },
+ {
+  "id": "e1aab5f4",
+  "key": "Capture baseline",
+  "tr": "Capture baseline",
+  "en": "Capture baseline"
+ },
+ {
+  "id": "117ad841",
+  "key": "Clear baseline",
+  "tr": "Clear baseline",
+  "en": "Clear baseline"
+ },
+ {
+  "id": "8b242db1",
+  "key": "New",
+  "tr": "New",
+  "en": "New"
+ },
+ {
+  "id": "6f3593bc",
+  "key": "New processes",
+  "tr": "New processes",
+  "en": "New processes"
+ },
+ {
+  "id": "5af1e3c9",
+  "key": "No new processes",
+  "tr": "No new processes",
+  "en": "No new processes"
+ },
+ {
+  "id": "0f2fdb76",
+  "key": "Δ Memory",
+  "tr": "Δ Memory",
+  "en": "Δ Memory"
+ },
+ {
+  "id": "8baf7788",
+  "key": "Δ Handles",
+  "tr": "Δ Handles",
+  "en": "Δ Handles"
+ },
+ {
+  "id": "afc9146e",
+  "key": "Δ Threads",
+  "tr": "Δ Threads",
+  "en": "Δ Threads"
  }
 ]

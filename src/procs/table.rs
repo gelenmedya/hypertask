@@ -15,7 +15,7 @@ use gpui_kit::*;
 use super::anim::{self, Animator, QUICK, REORDER};
 use super::columns::{Col, ColumnSet};
 use super::heat;
-use super::model::{Row, RowKey, Sort, SortKey, ViewMode, ViewState, build_rows};
+use super::model::{Baseline, Row, RowKey, Sort, SortKey, ViewMode, ViewState, build_rows};
 use super::select::Selection;
 use super::trend::{Metric, Trends};
 use super::view::{
@@ -139,6 +139,24 @@ impl ProcTable {
     /// The rows again from the snapshot and the view, with no movement: another view, a search, a branch opened.
     pub fn rebuild(&mut self) {
         self.refresh(Cause::Reset);
+    }
+
+    /// Compare individual processes, even if their group membership changes (#52). The ordinary
+    /// layout is set aside until Clear, including the user's column widths and sort.
+    pub fn toggle_baseline(&mut self) {
+        if let Some(base) = self.view.baseline.take() {
+            self.view.mode = base.mode;
+            self.view.sort = base.sort;
+            self.columns = base.columns;
+        } else if let Some(snap) = self.snap.as_deref() {
+            let columns = std::mem::replace(&mut self.columns, ColumnSet::comparison());
+            self.view.baseline = Some(Box::new(Baseline::capture(snap, self.view.mode, self.view.sort, columns)));
+            self.view.mode = ViewMode::List;
+            self.view.sort = Sort { key: SortKey::MemoryChange, desc: true };
+        } else {
+            return;
+        }
+        self.rebuild();
     }
 
     /// The rows again, and what moved is set sliding. `cause` says why: a new snapshot (rows may come, go and, when
@@ -323,6 +341,9 @@ impl ProcTable {
             return false;
         };
         self.view.filter.clear();
+        if let Some(base) = &mut self.view.baseline {
+            base.new_only = false;
+        }
         match self.view.mode {
             ViewMode::List => {}
             ViewMode::Types => {
@@ -384,7 +405,7 @@ impl ProcTable {
     /// screen is always one the header says.
     pub fn set_columns(&mut self, columns: ColumnSet) {
         self.columns = columns;
-        let sorted_by_hidden = !Col::ALL.iter().any(|c| self.columns.contains(*c) && c.sort() == self.view.sort.key);
+        let sorted_by_hidden = !self.columns.cols().iter().any(|c| c.sort() == self.view.sort.key);
         if sorted_by_hidden {
             self.view.sort = Sort::default();
             self.refresh(Cause::Sort);
@@ -471,6 +492,23 @@ impl ProcTable {
             Col::Pid => r.pid.map(|p| p.to_string()).unwrap_or_default(),
             Col::Cpu => format::percent(r.cpu),
             Col::Memory => format::bytes(r.memory),
+            Col::MemoryChange | Col::HandlesChange | Col::ThreadsChange => {
+                let Some(change) = e.change else {
+                    return text::new_process().into();
+                };
+                if c == Col::MemoryChange {
+                    let sign = match change.memory.signum() {
+                        1 => "+",
+                        -1 => "-",
+                        _ => "",
+                    };
+                    // The difference between two u64 samples fits in u64 in either direction.
+                    format!("{sign}{}", format::bytes(change.memory.unsigned_abs() as u64))
+                } else {
+                    let n = if c == Col::HandlesChange { change.handles } else { change.threads };
+                    if n > 0 { format!("+{n}") } else { n.to_string() }
+                }
+            }
             Col::Io => format::rate(r.io_bps),
             Col::Gpu => format::percent(r.gpu),
             // unelevated Windows doesn't let a process's traffic be counted: "—", and the header says why
@@ -993,6 +1031,69 @@ mod tests {
 
     fn pids(t: &ProcTable) -> Vec<u32> {
         t.rows.iter().map(|r| r.pid.unwrap()).collect()
+    }
+
+    #[test]
+    fn a_baseline_compares_the_whole_sample_and_sorts_signed_changes() {
+        let mut t = table();
+        t.toggle_baseline();
+        assert!(t.view.baseline.is_none());
+        let mut a = p(1, 0.);
+        let mut b = p(2, 0.);
+        a.memory = 8192;
+        a.threads = 4;
+        b.handles = 20;
+        t.view.filter = "p1".into();
+        feed(&mut t, vec![a.clone(), b.clone()], Cause::Reset);
+        t.toggle_baseline();
+        assert_eq!(t.cell_text(0, 4), "0");
+        t.view.filter.clear();
+        a.memory -= 1024;
+        a.handles += 3;
+        a.threads -= 2;
+        b.memory += 4096;
+        b.handles -= 1;
+        b.threads += 2;
+        feed(&mut t, vec![a, b, p(3, 0.)], Cause::Reset);
+        assert_eq!(pids(&t), [2, 1, 3]);
+        assert_eq!(t.cell_text(0, 3), format!("+{}", crate::format::bytes(4096)));
+        assert_eq!(t.cell_text(1, 3), format!("-{}", crate::format::bytes(1024)));
+        assert_eq!(t.cell_text(1, 4), "+3");
+        assert_eq!(t.cell_text(1, 5), "-2");
+        assert_eq!(t.cell_text(2, 3), crate::text::new_process());
+        t.header_sort(4);
+        assert_eq!(pids(&t), [1, 2, 3]);
+        t.header_sort(5);
+        assert_eq!(pids(&t), [2, 1, 3]);
+        t.header_sort(5);
+        assert_eq!(pids(&t), [1, 2, 3]);
+    }
+
+    #[test]
+    fn comparison_tracks_pid_reuse_and_clear_restores_the_previous_layout() {
+        use crate::procs::columns::Col;
+
+        let mut t = table();
+        t.view.mode = ViewMode::Types;
+        t.columns = t.columns.toggled(Col::Threads);
+        let saved = (t.view.mode, t.view.sort, t.columns.clone());
+        feed(&mut t, vec![p(1, 0.), p(2, 0.)], Cause::Reset);
+        t.toggle_baseline();
+        assert_eq!(t.view.mode, ViewMode::List);
+        t.view.baseline.as_mut().unwrap().new_only = true;
+        t.rebuild();
+        assert!(t.rows.is_empty());
+        let mut other = p(2, 0.);
+        other.start_time += 1;
+        feed(&mut t, vec![p(1, 0.), other], Cause::Snapshot);
+        assert_eq!(pids(&t), [2]);
+        assert!(t.reveal(p(1, 0.).key()));
+        assert_eq!(pids(&t), [1, 2]);
+        t.header_sort(4);
+        t.toggle_baseline();
+        assert!(t.view.baseline.is_none());
+        assert_eq!((t.view.mode, t.view.sort, t.columns.clone()), saved);
+        assert!(t.rows.iter().all(|row| row.extra.change.is_none()));
     }
 
     /// The pointer rests over the table, and has moved just now.
