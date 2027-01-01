@@ -212,9 +212,18 @@ impl PowerLog {
         ended
     }
 
-    /// The minute being recorded, to be written when the program ends.
-    pub fn current(&self) -> Option<&Minute> {
+    /// Only the part of this minute recorded in this run needs appending when the program ends.
+    pub fn unwritten(&self) -> Option<&Minute> {
         self.current.as_ref()
+    }
+
+    /// The chart needs the whole minute, including any part saved before a restart.
+    pub fn current(&self) -> Option<Minute> {
+        let mut minute = self.current.clone()?;
+        if let Some(saved) = self.done.iter().rev().find(|m| m.minute == minute.minute) {
+            minute.merge(saved);
+        }
+        Some(minute)
     }
 
     fn push_done(&mut self, m: Minute) {
@@ -233,10 +242,8 @@ impl PowerLog {
     /// What the file held from earlier runs, merged with what this run has recorded meanwhile.
     pub fn merge_loaded(&mut self, loaded: Vec<Minute>) {
         for m in loaded {
-            match &mut self.current {
-                Some(c) if c.minute == m.minute => c.merge(&m),
-                _ => self.push_done(m),
-            }
+            // Merging a saved part into the live minute would append it again at rollover or exit.
+            self.push_done(m);
         }
     }
 
@@ -258,7 +265,7 @@ impl PowerLog {
     pub fn per_minute(&self, now_minute: u32, span: u32, i: usize) -> Vec<Option<f32>> {
         let from = now_minute.saturating_sub(span.saturating_sub(1));
         let mut out = vec![None; span as usize];
-        for m in self.done.iter().chain(self.current.iter()) {
+        for m in self.done.iter().chain(self.current().iter()) {
             if m.minute >= from && m.minute <= now_minute && m.secs > 0.0 {
                 out[(m.minute - from) as usize] = Some((m.series[i].sum / m.secs as f64) as f32);
             }
@@ -444,6 +451,41 @@ mod tests {
         log.add(9 * 60 + 1, &vals(50.0), 1.0);
         log.merge_loaded(vec![a.clone()]);
         assert_eq!(log.current().unwrap().secs, 31.0);
+    }
+
+    #[test]
+    fn a_restart_in_the_same_minute_appends_only_the_new_samples() {
+        let dir = std::env::temp_dir().join(format!("hypertask-power-restart-{}", std::process::id()));
+        let file = dir.join("power-history.bin");
+        let mut saved = Minute::new(9);
+        saved.add(&vals(10.0), 20.0);
+        for load_first in [false, true] {
+            std::fs::create_dir(&dir).unwrap();
+            rewrite(&file, std::slice::from_ref(&saved)).unwrap();
+            let mut panel = crate::power::view::PowerPanel::default();
+            // The first live sample and the background read can arrive in either order.
+            if load_first {
+                panel.loaded(load(&file, 9), 541);
+            }
+            panel.log.add(541, &vals(30.0), 1.0);
+            if !load_first {
+                panel.loaded(load(&file, 9), 541);
+            }
+            let chart = panel.log.per_minute(9, 1, DC);
+            let stats = panel.log.stats(9, 60);
+            let tail = panel.tail();
+            let ended = panel.log.add(600, &vals(40.0), 1.0).unwrap();
+            append(&file, std::slice::from_ref(&ended)).unwrap();
+            let reloaded = load(&file, 10);
+            std::fs::remove_file(&file).unwrap();
+            std::fs::remove_dir(&dir).unwrap();
+            assert_eq!(reloaded[0].secs, 21.0);
+            assert_eq!(reloaded[0].series[DC].sum, 230.0);
+            assert_eq!(chart, [Some(230.0 / 21.0)]);
+            assert_eq!(stats.recorded_secs, 21.0);
+            assert_eq!(stats.series[DC].energy_wh, 230.0 / 3600.0);
+            assert_eq!(tail, [ended], "quitting and a minute ending write the same new samples");
+        }
     }
 
     #[test]

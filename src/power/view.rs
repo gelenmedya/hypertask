@@ -132,7 +132,7 @@ impl PowerPanel {
     /// What to write when the program ends: the minute being recorded (and anything not written yet).
     pub fn tail(&self) -> Vec<Minute> {
         let mut v = self.pending.clone();
-        v.extend(self.log.current().cloned());
+        v.extend(self.log.unwritten().cloned());
         v
     }
 
