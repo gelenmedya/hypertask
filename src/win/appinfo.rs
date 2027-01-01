@@ -93,28 +93,38 @@ pub fn window_pids() -> HashSet<u32> {
     pids
 }
 
-/// This process has a window on screen: visible and not minimized. The collector asks it to decide how hard to
-/// work; `EnumWindows` and these two queries send no message to a window, so a hung window cannot hold it up.
-pub fn own_window_shown() -> bool {
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum WindowState {
+    Visible,
+    Minimized,
+    Hidden,
+}
+
+/// A minimized window still needs its charts (121). A visible window wins if both are present.
+/// These queries send no message to the window, so a hung window cannot hold up the collector.
+pub fn own_window() -> WindowState {
     struct Search {
         pid: u32,
-        found: bool,
+        state: WindowState,
     }
     unsafe extern "system" fn each(hwnd: HWND, lparam: LPARAM) -> BOOL {
         let search = unsafe { &mut *(lparam.0 as *mut Search) };
         let mut pid = 0u32;
         unsafe { GetWindowThreadProcessId(hwnd, Some(&mut pid)) };
-        if pid == search.pid && unsafe { IsWindowVisible(hwnd).as_bool() && !IsIconic(hwnd).as_bool() } {
-            search.found = true;
-            return false.into(); // one is enough
+        if pid == search.pid && unsafe { IsWindowVisible(hwnd).as_bool() } {
+            if !unsafe { IsIconic(hwnd).as_bool() } {
+                search.state = WindowState::Visible;
+                return false.into();
+            }
+            search.state = WindowState::Minimized;
         }
         true.into()
     }
-    let mut search = Search { pid: std::process::id(), found: false };
+    let mut search = Search { pid: std::process::id(), state: WindowState::Hidden };
     unsafe {
         let _ = EnumWindows(Some(each), LPARAM(&mut search as *mut _ as isize));
     }
-    search.found
+    search.state
 }
 
 fn switchable(hwnd: HWND) -> bool {

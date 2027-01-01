@@ -416,14 +416,19 @@ impl TaskManager {
         let mut snapshots = collector::spawn();
         let mut resuming = histories.cpu.last().is_some();
         let snapshot_task = cx.spawn_in(window, async move |this, cx| {
-            while let Some(snap) = snapshots.next().await {
+            while let Some(update) = snapshots.next().await {
                 let alive = this.update(cx, |this, cx| {
+                    let snap = update.snapshot;
                     let data = this.charts.recording();
                     // The first pass primes the rate counters. Keep the recorded samples until rates are ready (48).
                     if !resuming {
                         data.histories.push(&snap);
                     }
                     resuming = false;
+                    // Keep the hour current without publishing an empty process list or asking for a frame (121).
+                    if update.history_only {
+                        return;
+                    }
                     // the power history records on, paused or not, as the other histories do
                     let ready = data.power.sample(&snap, this.hardware.as_deref(), Instant::now(), unix_now());
                     this.write_power(ready);
@@ -454,7 +459,7 @@ impl TaskManager {
             let mut grace = 0u8;
             loop {
                 cx.background_executor().timer(Duration::from_secs(1)).await;
-                // a sleeping collector (window hidden, nothing wants numbers) sends nothing on purpose
+                // While minimized only the chart history advances. The process list is deliberately idle.
                 if collector::asleep() {
                     grace = 3;
                 } else {

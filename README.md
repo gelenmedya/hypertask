@@ -175,11 +175,14 @@ Healthy/Failing, temperature, percentage of rated endurance used and available s
 (SMART). NVMe health is read only behind Microsoft's `stornvme` miniport; SMART for SATA drives needs administrator
 rights and shows when HyperTask runs elevated.
 
+While minimized, HyperTask keeps one sample per second of CPU, memory, disk, network and GPU usage without
+redrawing the window or refreshing the process list. Restore the window to see that time on the Performance charts.
+
 Closing the window exits HyperTask by default. To keep the last hour of CPU, memory, disk, network and GPU usage
 in memory, open **Task Manager and settings** in the title bar and turn on **Keep recording usage when the window closes**.
 While the window is closed, HyperTask samples those counters once a second and shows a tray icon. Click it or start
 HyperTask again to see the history. Right-click the icon for **Open HyperTask** and **Quit**. Quitting discards the
-in-memory history. Process details and the separate power log are collected only with the window open.
+in-memory history. Process details and the separate power log are collected only while the window is visible.
 
 Open the CPU panel and choose **Logical processors** to see the last minute of load on each processor. You can also
 right-click the CPU card and choose **Change graph to**. Each graph uses the same 0–100% scale and updates once a
@@ -255,8 +258,8 @@ minimized or hidden.
 
 Measured on the release build, Processes tab, window not in the foreground, 16 logical cores, 30 s after a 12 s
 warm-up, one core = 100 %: Off 1.6 %, Power saving 1.9 %, Balanced 8.9 %, Smooth 33 %; the earlier 33 ms glide, which
-moved the charts for a quarter of each second, 3.3 %; minimized 0.2 %. A debug build costs about the same, so the
-time is GPUI's cost of drawing a window, not the chart code.
+moved the charts for a quarter of each second, 3.3 %. The 0.2 % measured while minimized predates background
+chart sampling. A debug build cost about the same, so the time was GPUI's cost of drawing a window.
 
 Those figures were taken while the sidebar still had five flowing device cards. The cards are gone and the Now strip
 of the Processes tab (below) has five flowing tiles again; frames are asked for only on a page that has a chart (the
