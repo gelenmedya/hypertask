@@ -244,8 +244,6 @@ pub struct ServicesView {
     /// Asks the refresh loop to read now instead of at its next turn.
     retry: UnboundedSender<()>,
     groups: Arc<Mutex<GroupCache>>,
-    /// The names in the last list, for forgetting the groups of services that are gone.
-    alive_names: Vec<String>,
     _subs: Vec<Subscription>,
 }
 
@@ -304,8 +302,11 @@ impl ServicesView {
                 };
                 if let Some(groups) = job {
                     let read = Box::pin(crate::blocking::run("hypertask-services", move || {
-                        let g = groups.lock().unwrap_or_else(|e| e.into_inner());
-                        crate::win::services::list(&g)
+                        let mut g = groups.lock().unwrap_or_else(|e| e.into_inner());
+                        crate::win::services::list(&g).map(|list| {
+                            let missing = g.missing(&list);
+                            (list, missing)
+                        })
                     }));
                     let answer = match select(read, cx.background_executor().timer(READ_TIMEOUT)).await {
                         Either::Left((answer, _)) => answer,
@@ -322,14 +323,10 @@ impl ServicesView {
                     // the groups of services not seen before are read after the rows are shown, off the window's thread
                     let mut to_resolve = Vec::new();
                     let alive = this.update(cx, |this, cx| match answer {
-                        Some(Ok(list)) => {
+                        Some(Ok((list, missing))) => {
                             this.loaded = true;
                             this.error = None;
-                            let groups = this.groups.lock().unwrap_or_else(|e| e.into_inner());
-                            to_resolve = groups.missing(&list);
-                            drop(groups);
-                            let names: Vec<String> = list.iter().map(|s| s.name.clone()).collect();
-                            this.alive_names = names;
+                            to_resolve = missing;
                             this.update_table(cx, move |d| d.all = list);
                         }
                         Some(Err(e)) => {
@@ -342,12 +339,12 @@ impl ServicesView {
                         break;
                     }
                     if !to_resolve.is_empty() {
-                        let Ok((groups, alive_names)) = this.update(cx, |this, _| (this.groups.clone(), this.alive_names.clone())) else {
+                        let Ok(groups) = this.update(cx, |this, _| this.groups.clone()) else {
                             break;
                         };
                         let filled = crate::blocking::run("hypertask-service-groups", move || {
                             let mut g = groups.lock().unwrap_or_else(|e| e.into_inner());
-                            crate::win::services::resolve_groups(&mut g, &to_resolve, &alive_names);
+                            crate::win::services::resolve_groups(&mut g, &to_resolve);
                             g.known()
                         })
                         .await;
@@ -398,7 +395,6 @@ impl ServicesView {
             animate: true,
             retry,
             groups: Arc::new(Mutex::new(GroupCache::default())),
-            alive_names: Vec::new(),
             _subs: subs,
         }
     }

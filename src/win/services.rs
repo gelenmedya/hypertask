@@ -139,8 +139,11 @@ fn state_of(raw: u32) -> State {
 pub struct GroupCache(HashMap<String, Option<Config>>);
 
 impl GroupCache {
-    /// The names in `list` whose group has not been read yet.
-    pub fn missing(&self, list: &[Service]) -> Vec<String> {
+    /// Forget absent names on every successful list, even if nothing is new to resolve.
+    /// A service installed later under the same name may have a different group and startup type.
+    pub fn missing(&mut self, list: &[Service]) -> Vec<String> {
+        let alive: std::collections::HashSet<&String> = list.iter().map(|s| &s.name).collect();
+        self.0.retain(|name, _| alive.contains(name));
         list.iter().filter(|s| !self.0.contains_key(&s.name)).map(|s| s.name.clone()).collect()
     }
 
@@ -214,16 +217,13 @@ pub fn list(groups: &GroupCache) -> Result<Vec<Service>, ServiceError> {
     Ok(out)
 }
 
-/// Reads the svchost group of each of `names` into the cache, on the caller's (background) thread. Also forgets
-/// the services that are gone, so the cache does not grow.
-pub fn resolve_groups(groups: &mut GroupCache, names: &[String], alive: &[String]) {
+/// Reads the svchost group and startup type of each new service on the caller's background thread.
+pub fn resolve_groups(groups: &mut GroupCache, names: &[String]) {
     if let Ok(scm) = manager(SC_MANAGER_CONNECT) {
         for n in names {
             groups.0.insert(n.clone(), group_of(&scm, n));
         }
     }
-    let alive: std::collections::HashSet<&String> = alive.iter().collect();
-    groups.0.retain(|n, _| alive.contains(n));
 }
 
 fn group_of(scm: &Handle, name: &str) -> Option<Config> {
@@ -345,6 +345,24 @@ mod tests {
     }
 
     #[test]
+    fn a_reinstalled_service_needs_fresh_settings_after_a_removal_only_refresh() {
+        let row = |name: &str| Service {
+            name: name.into(), display: name.into(), state: State::Stopped, pid: None, group: None, start: None,
+        };
+        let mut cache = GroupCache::default();
+        let old = Config { group: Some("OldGroup".into()), start: StartType::Disabled };
+        cache.0.insert("Removed".into(), Some(old.clone()));
+        cache.0.insert("Kept".into(), Some(old.clone()));
+        cache.0.insert("Unreadable".into(), None);
+
+        // No new service arrived, so there is no configuration read on this refresh.
+        assert!(cache.missing(&[row("Kept")]).is_empty());
+        let pending = cache.missing(&[row("Kept"), row("Removed"), row("Unreadable")]);
+        assert_eq!(pending, ["Removed", "Unreadable"]);
+        assert_eq!(cache.known().get("Kept"), Some(&Some(old)));
+    }
+
+    #[test]
     fn services_are_listed_unelevated() {
         let mut cache = GroupCache::default();
         let all = list(&cache).unwrap();
@@ -353,8 +371,7 @@ mod tests {
         assert!(all.iter().all(|s| s.group.is_none()));
         let missing = cache.missing(&all);
         assert_eq!(missing.len(), all.len());
-        let names: Vec<String> = all.iter().map(|s| s.name.clone()).collect();
-        resolve_groups(&mut cache, &missing, &names);
+        resolve_groups(&mut cache, &missing);
         assert!(cache.missing(&all).is_empty());
         let all = list(&cache).unwrap();
         // the Windows Event Log runs on every Windows, in its own svchost group
@@ -374,9 +391,8 @@ mod tests {
         let all = list(&cache).unwrap();
         let rows = t.elapsed();
         let t = Instant::now();
-        let names: Vec<String> = all.iter().map(|s| s.name.clone()).collect();
         let missing = cache.missing(&all);
-        resolve_groups(&mut cache, &missing, &names);
+        resolve_groups(&mut cache, &missing);
         eprintln!("MEASURE rows {} in {rows:?}, groups after {:?}", all.len(), t.elapsed());
     }
 
