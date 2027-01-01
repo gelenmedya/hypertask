@@ -422,11 +422,8 @@ fn one(s: &StripState, tile: Tile, look: &Look, cx: &mut Context<TaskManager>) -
                     .child(sparkline(ser, color, s.drawing.clone(), cache, Shape::TILE)),
             )
         })
-        // the thin rule along the top, with the scale's top written at its right end
+        // the thin rule along the top
         .child(div().absolute().top_0().left(px(8.)).right(px(8.)).h(px(1.)).bg(p.divider))
-        .when_some(scale, |el, top| {
-            el.child(div().absolute().top(px(4.)).right(px(8.)).text_size(px(10.)).text_color(p.text_tertiary).child(top))
-        })
         .child(
             v_flex()
                 .absolute()
@@ -435,7 +432,24 @@ fn one(s: &StripState, tile: Tile, look: &Look, cx: &mut Context<TaskManager>) -
                 // nothing below: the GPU tile's two-line text view needs the last pixels of the tile
                 .pt(px(5.))
                 .gap(px(0.))
-                .child(div().text_xs().text_color(if sorted { p.accent } else { p.text_secondary }).child(name))
+                // A right-aligned name used to run under the scale. Give each its own space (129).
+                .child(
+                    h_flex()
+                        .w_full()
+                        .gap_1()
+                        .child(
+                            div()
+                                .flex_1()
+                                .min_w_0()
+                                .text_xs()
+                                .text_color(if sorted { p.accent } else { p.text_secondary })
+                                .truncate()
+                                .child(name),
+                        )
+                        .when_some(scale, |row, top| {
+                            row.child(div().flex_none().max_w(relative(0.5)).text_size(px(10.)).text_color(p.text_tertiary).truncate().child(top))
+                        }),
+                )
                 .child(
                     h_flex()
                         .gap_1p5()
