@@ -271,15 +271,20 @@ impl ProcTable {
         self.rows.iter().filter(|r| self.selection.contains(&r.key))
     }
 
-    /// The shown rows' keys, for a Shift range.
+    /// Rows stay on screen during their exit animation, but can no longer take a selection or an action.
+    pub(super) fn live_row(&self, index: usize) -> Option<&Row> {
+        self.rows.get(index).filter(|r| !self.anim.is_leaving(&r.key))
+    }
+
+    /// Keep the full row order for animation, and skip exits for Shift ranges and Ctrl+A.
     fn order(&self) -> Vec<RowKey> {
-        self.rows.iter().map(|r| r.key.clone()).collect()
+        self.rows.iter().filter(|r| !self.anim.is_leaving(&r.key)).map(|r| r.key.clone()).collect()
     }
 
     /// A click on a row with the keys that were held: Ctrl toggles it, Shift takes the range from the last plain
     /// click (Ctrl+Shift adds it), neither selects it alone.
     fn click(&mut self, row_ix: usize, ctrl: bool, shift: bool) {
-        let Some(key) = self.rows.get(row_ix).map(|r| r.key.clone()).filter(|k| !self.anim.is_leaving(k)) else {
+        let Some(key) = self.live_row(row_ix).map(|r| r.key.clone()) else {
             return;
         };
         match (ctrl, shift) {
@@ -308,7 +313,7 @@ impl ProcTable {
         if self.selection.cursor().is_none() {
             return;
         }
-        let present: std::collections::HashSet<&RowKey> = self.rows.iter().map(|r| &r.key).collect();
+        let present = self.rows.iter().filter(|r| !self.anim.is_leaving(&r.key)).map(|r| &r.key).collect();
         self.selection.retain(&present);
     }
 
@@ -349,6 +354,10 @@ impl ProcTable {
     }
 
     pub fn toggle(&mut self, key: &RowKey) {
+        // The expand arrow handles its own mouse press, even during the exit animation.
+        if self.anim.is_leaving(key) {
+            return;
+        }
         match key {
             RowKey::Proc(k) => {
                 if !self.view.collapsed.remove(k) {
@@ -842,7 +851,7 @@ impl TableDelegate for ProcTable {
         _: &mut Window,
         _: &mut Context<TableState<Self>>,
     ) -> PopupMenu {
-        let Some(row) = self.rows.get(row_ix) else {
+        let Some(row) = self.live_row(row_ix) else {
             return menu;
         };
         if matches!(row.key, RowKey::Section(_)) {
@@ -1011,6 +1020,66 @@ mod tests {
         for i in 0..=ms / 16 {
             t.tick(base + Duration::from_millis(i * 16));
         }
+    }
+
+    #[test]
+    fn select_all_skips_a_process_that_is_fading_out() {
+        let mut t = table();
+        feed(&mut t, vec![p(1, 9.0), p(2, 5.0), p(3, 1.0)], Cause::Reset);
+        feed(&mut t, vec![p(2, 5.0), p(3, 1.0)], Cause::Snapshot);
+        assert!(t.anim.is_leaving(&key(1)));
+        t.select_all();
+        assert_eq!(t.selection.len(), 2);
+        assert_eq!(t.selection.cursor(), Some(&key(2)));
+        assert!(!t.selection.contains(&key(1)));
+    }
+
+    #[test]
+    fn shift_ranges_step_over_a_process_that_is_fading_out() {
+        let mut t = table();
+        feed(&mut t, vec![p(1, 9.0), p(2, 5.0), p(3, 1.0)], Cause::Reset);
+        feed(&mut t, vec![p(1, 9.0), p(3, 1.0)], Cause::Snapshot);
+        assert!(t.anim.is_leaving(&key(2)));
+        assert!(t.live_row(1).is_none());
+        t.click(0, false, false);
+        t.extend(1);
+        assert_eq!(t.selection.cursor(), Some(&key(3)));
+        assert_eq!(t.selection.len(), 2);
+        assert!(!t.selection.contains(&key(2)));
+        t.click(2, false, false);
+        t.click(0, false, true);
+        assert_eq!(t.selection.cursor(), Some(&key(1)));
+        assert_eq!(t.selection.len(), 2);
+        assert!(!t.selection.contains(&key(2)));
+    }
+
+    #[test]
+    fn a_selected_process_leaves_the_selection_as_its_fade_starts() {
+        let mut t = table();
+        feed(&mut t, vec![p(1, 9.0), p(2, 5.0)], Cause::Reset);
+        t.click(0, false, false);
+        t.click(1, true, false);
+        assert_eq!(t.selection.cursor(), Some(&key(2)));
+        feed(&mut t, vec![p(1, 9.0)], Cause::Snapshot);
+        t.prune();
+        assert!(t.anim.is_leaving(&key(2)));
+        assert_eq!(t.selection.len(), 1);
+        assert_eq!(t.selection.cursor(), Some(&key(1)));
+    }
+
+    #[test]
+    fn an_exiting_branch_cannot_be_collapsed() {
+        let mut t = table();
+        t.view.mode = ViewMode::Tree;
+        let child = ProcInfo { parent: Some(1), ..p(2, 5.0) };
+        feed(&mut t, vec![p(1, 9.0), child, p(3, 1.0)], Cause::Reset);
+        feed(&mut t, vec![p(3, 1.0)], Cause::Snapshot);
+        assert_eq!(t.rows[0].key, key(1));
+        assert!(t.rows[0].expandable);
+        assert!(t.anim.is_leaving(&key(1)));
+        t.toggle(&key(1));
+        assert!(t.view.collapsed.is_empty());
+        assert!(t.anim.is_leaving(&key(1)));
     }
 
     #[test]

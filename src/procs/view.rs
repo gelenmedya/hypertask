@@ -207,19 +207,21 @@ impl ProcessesView {
                 }),
                 // The table moved its own selected row: a click, or an arrow key. Following the selection's cursor
                 // (`sync_selection`, after a refresh) says the same thing and must not collapse a set of rows.
-                TableEvent::SelectRow(ix) => table.update(cx, |t, _| {
-                    let d = t.delegate_mut();
-                    if let Some(key) = d.rows.get(*ix).map(|r| r.key.clone())
-                        && d.selection.cursor() != Some(&key)
-                    {
-                        d.selection.select_only(&key);
+                TableEvent::SelectRow(ix) => table.update(cx, |t, cx| {
+                    let Some(key) = t.delegate().live_row(*ix).map(|r| r.key.clone()) else {
+                        sync_selection(t, cx);
+                        return;
+                    };
+                    if t.delegate().selection.cursor() != Some(&key) {
+                        t.delegate_mut().selection.select_only(&key);
                     }
                 }),
                 // A right-clicked row becomes the selection, so the menu acts on what it shows; one inside a set
                 // of rows leaves the set, and the menu acts on all of it.
                 TableEvent::RightClickedRow(Some(ix)) => table.update(cx, |t, cx| {
                     let d = t.delegate();
-                    let in_set = d.selection.is_multi() && d.rows.get(*ix).is_some_and(|r| d.selection.contains(&r.key));
+                    let Some(row) = d.live_row(*ix) else { return };
+                    let in_set = d.selection.is_multi() && d.selection.contains(&row.key);
                     if !in_set && t.selected_row() != Some(*ix) {
                         t.set_selected_row(*ix, cx);
                         // selecting a row forgets which one was right-clicked, and the menu, built after this, is
@@ -228,7 +230,7 @@ impl ProcessesView {
                     }
                 }),
                 TableEvent::DoubleClickedRow(ix) => table.update(cx, |t, cx| {
-                    if let Some(row) = t.delegate().rows.get(*ix).filter(|r| r.expandable) {
+                    if let Some(row) = t.delegate().live_row(*ix).filter(|r| r.expandable) {
                         let key = row.key.clone();
                         t.delegate_mut().toggle(&key);
                         sync_selection(t, cx);
