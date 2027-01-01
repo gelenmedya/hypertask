@@ -284,7 +284,7 @@ impl Collector {
             prev: HashMap::new(),
             paths: HashMap::new(),
             descriptions: HashMap::new(),
-            windir: std::env::var_os("WINDIR").map_or_else(|| PathBuf::from(r"C:\Windows"), PathBuf::from),
+            windir: crate::win::process::windows_dir().to_owned(),
             prev_system: None,
             last_refresh: None,
             buf: Vec::new(),

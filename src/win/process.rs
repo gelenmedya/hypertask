@@ -281,11 +281,11 @@ pub fn terminate_all(targets: &[ProcKey]) -> KillReport {
     report
 }
 
-/// Whether `path` points to Windows Explorer (`explorer.exe`), matching its file name case-insensitively.
+/// Restart launches the copy in the Windows folder. Never offer it for another program with that name (39).
 pub fn is_explorer_exe(path: Option<&std::path::Path>) -> bool {
-    path.and_then(|p| p.file_name())
-        .and_then(|n| n.to_str())
-        .is_some_and(|n| n.eq_ignore_ascii_case("explorer.exe"))
+    let Some(path) = path else { return false };
+    path.file_name().is_some_and(|n| n.eq_ignore_ascii_case("explorer.exe"))
+        && path.parent().is_some_and(|p| p.as_os_str().eq_ignore_ascii_case(windows_dir().as_os_str()))
 }
 
 /// Ends the given Explorer process(es) and starts a fresh `explorer.exe` from the Windows folder.
@@ -332,8 +332,13 @@ pub fn restart_explorer(targets: &[ProcKey]) -> Result<(), String> {
         .map_err(|e| e.to_string())
 }
 
-/// The Windows folder, from Windows.
-fn windows_dir() -> std::path::PathBuf {
+/// The collector reads the directory before publishing any rows so the menu needs no system call.
+pub(crate) fn windows_dir() -> &'static std::path::Path {
+    static DIR: std::sync::OnceLock<std::path::PathBuf> = std::sync::OnceLock::new();
+    DIR.get_or_init(read_windows_dir)
+}
+
+fn read_windows_dir() -> std::path::PathBuf {
     use windows::Win32::System::SystemInformation::GetWindowsDirectoryW;
     let mut buf = [0u16; 260];
     // SAFETY: `buf` is valid for `buf.len()` UTF-16 code units.
@@ -778,9 +783,11 @@ mod tests {
     #[test]
     fn is_explorer_exe_matches_only_explorer_case_insensitively() {
         use std::path::Path;
-        assert!(is_explorer_exe(Some(Path::new(r"C:\Windows\explorer.exe"))));
-        assert!(is_explorer_exe(Some(Path::new(r"C:\WINDOWS\EXPLORER.EXE"))));
-        assert!(is_explorer_exe(Some(Path::new("explorer.exe"))));
+        assert!(is_explorer_exe(Some(&windows_dir().join("explorer.exe"))));
+        assert!(is_explorer_exe(Some(&windows_dir().join("EXPLORER.EXE"))));
+        assert!(!is_explorer_exe(Some(&windows_dir().join(r"Tools\explorer.exe"))));
+        assert!(!is_explorer_exe(Some(Path::new(r"C:\Tools\explorer.exe"))));
+        assert!(!is_explorer_exe(Some(Path::new("explorer.exe"))));
         assert!(!is_explorer_exe(Some(Path::new(r"C:\Windows\notepad.exe"))));
         assert!(!is_explorer_exe(Some(Path::new(r"C:\Windows\explorer.exe.bak"))));
         assert!(!is_explorer_exe(None));

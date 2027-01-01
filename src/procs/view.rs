@@ -620,7 +620,17 @@ impl ProcessesView {
         let Some((snap, keys, name)) = self.picked(cx) else {
             return;
         };
+        // The selection can change while the menu is open. Check the current targets again (39).
+        if keys.len() != 1 {
+            return;
+        }
         let targets = batch_targets(&snap, &keys, false);
+        if !targets.iter().all(|key| {
+            let exe = snap.procs.iter().find(|p| p.key() == *key).and_then(|p| p.exe.as_deref());
+            is_explorer_exe(exe.map(PathBuf::as_path))
+        }) {
+            return;
+        }
         if targets.is_empty() {
             window.push_notification(Notification::info(text::already_ended(&name)), cx);
             return;
