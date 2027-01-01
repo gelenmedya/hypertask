@@ -266,7 +266,12 @@ fn cmp_rows(a: &Row, b: &Row, sort: Sort) -> Ordering {
     } else {
         primary
     };
-    primary.then_with(by_name)
+    // Two programs can share a display name. Their group rows have no PID, so the group key breaks
+    // the tie before a fresh HashMap can put them in a different order on the next snapshot.
+    primary.then_with(by_name).then_with(|| match (&a.key, &b.key) {
+        (RowKey::App(a), RowKey::App(b)) => a.cmp(b),
+        _ => Ordering::Equal,
+    })
 }
 
 /// The order of two rows in `view`: by the ranks it holds when there are any, else by its sort.
@@ -863,6 +868,27 @@ mod tests {
         // the Windows section, by memory: shell (200) before init (10)
         assert_eq!((rows[5].pid, rows[6].pid), (Some(2), Some(1)));
         assert_eq!((rows[0].members, rows[2].members, rows[4].members), (1, 1, 2));
+    }
+
+    #[test]
+    fn groups_with_the_same_display_name_keep_their_order_across_refreshes() {
+        let editor = |pid, file: &str| {
+            let mut proc = p(pid, None, file, 10, 0.0, 100);
+            proc.description = Some("Editor".into());
+            proc
+        };
+        let mut s = snap(vec![editor(1, "b.exe"), editor(2, "b.exe"), editor(3, "a.exe"), editor(4, "a.exe")]);
+        let mut view = types_view();
+        for sort in [Sort::default(), Sort { key: SortKey::Cpu, desc: true }] {
+            view.sort = sort;
+            let rows = build_rows(&s, &view);
+            // Even when the map happens to yield the desired order, these rows must compare differently.
+            assert_eq!(cmp_rows(&rows[1], &rows[2], sort), Ordering::Less);
+            assert_eq!(rows[1].key, RowKey::App(app_key(&s.procs[2])));
+            assert_eq!(rows[2].key, RowKey::App(app_key(&s.procs[0])));
+        }
+        s.procs[0].cpu = 10.0;
+        assert_eq!(build_rows(&s, &view)[1].key, RowKey::App(app_key(&s.procs[0])), "CPU still sorts first");
     }
 
     #[test]
