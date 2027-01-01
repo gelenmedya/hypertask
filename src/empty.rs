@@ -60,7 +60,8 @@ pub struct Layout {
 
 pub fn layout(f: &Facts) -> Layout {
     let error = f.error.map(str::to_string);
-    if f.loaded {
+    // Only a table draws the error strip. With no visible rows, keep the error and retry in the body.
+    if f.loaded && (f.rows > 0 || error.is_none()) {
         let body = match (f.rows, f.query.trim()) {
             (0, "") => Body::Empty,
             (0, q) => Body::NoMatch(q.to_string()),
@@ -165,6 +166,14 @@ mod tests {
         assert_eq!(layout(&facts(true, 5, 0, "  zzz ")).body, Body::NoMatch("zzz".into()));
         assert_eq!(layout(&facts(true, 5, 0, "   ")).body, Body::Empty, "a blank search is no search");
         assert_eq!(layout(&facts(true, 5, 0, "")).body, Body::Empty);
+    }
+
+    #[test]
+    fn a_failed_refresh_keeps_retry_available_when_no_rows_are_visible() {
+        for query in ["", "no match"] {
+            let f = Facts { error: Some("denied"), ..facts(true, 5, 0, query) };
+            assert_eq!(layout(&f), Layout { body: Body::Failed("denied".into()), strip: None });
+        }
     }
 
     #[test]
