@@ -277,6 +277,12 @@ fn now_block(b: &Breakdown, look: &Look) -> AnyElement {
         .into_any_element()
 }
 
+/// Split the day at exact minute boundaries (36). At 625 columns the floating-point end of the
+/// last column rounded down to 1439, hiding the current minute. Both counts are at most 1440.
+fn day_range(c: usize, cols: usize, n: usize) -> std::ops::Range<usize> {
+    c * n / cols..(c + 1) * n / cols
+}
+
 /// An opened panel's last day, a column per pixel (the minutes under it averaged), each as tall as the mean total of
 /// its minutes; where nothing was recorded (HyperTask was not running) there is no column, so a gap reads as a gap,
 /// not as a machine that took nothing.
@@ -294,11 +300,10 @@ fn day_chart(data: Arc<Vec<Option<f32>>>, look: &Look) -> AnyElement {
                 return;
             }
             let cols = (w.floor() as usize).clamp(1, n);
-            let (per, col_w) = (n as f32 / cols as f32, w / cols as f32);
+            let col_w = w / cols as f32;
             for c in 0..cols {
-                let a = (c as f32 * per) as usize;
-                let b = (((c + 1) as f32 * per) as usize).clamp(a + 1, n);
-                let (sum, count) = data[a..b].iter().flatten().fold((0.0f32, 0u32), |(s, k), v| (s + v, k + 1));
+                let minutes = &data[day_range(c, cols, n)];
+                let (sum, count) = minutes.iter().flatten().fold((0.0f32, 0u32), |(s, k), v| (s + v, k + 1));
                 if count == 0 {
                     continue;
                 }
@@ -566,4 +571,34 @@ pub fn card(
         })
         .on_click(cx.listener(move |this, _, window, cx| this.toggle_panel(device, window, cx)))
         .into_any_element()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::day_range;
+
+    #[test]
+    fn day_chart_keeps_the_only_recorded_minute_at_the_right_edge() {
+        let mut day = [None; 24 * 60];
+        day[1439] = Some(75.0);
+        for cols in [625, 1100] {
+            let last = &day[day_range(cols - 1, cols, day.len())];
+            assert_eq!(last.last(), Some(&Some(75.0)), "{cols} columns");
+        }
+    }
+
+    #[test]
+    fn day_chart_covers_each_minute_once_at_every_width() {
+        let n = 24 * 60;
+        for cols in 1..=n {
+            let mut next = 0;
+            for c in 0..cols {
+                let range = day_range(c, cols, n);
+                assert_eq!(range.start, next);
+                assert!(!range.is_empty());
+                next = range.end;
+            }
+            assert_eq!(next, n, "{cols} columns");
+        }
+    }
 }
