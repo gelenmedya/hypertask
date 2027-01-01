@@ -32,7 +32,7 @@ pub struct Totals {
     pub write_bps: u64,
     /// The busiest engine's share of each process added up, held to 100.
     pub gpu: f32,
-    /// `None` when the traffic of some process is not counted (unelevated).
+    /// The collector already converted process traffic to bits per second. `None` when any process is uncounted.
     pub net_bps: Option<u64>,
     pub handles: u64,
     pub threads: u64,
@@ -379,7 +379,7 @@ pub fn resources(p: &ProcessCard) -> Vec<(&'static str, String)> {
         v.push((text::card_gpu(), format::percent(t.gpu)));
     }
     if let Some(n) = t.net_bps {
-        v.push((text::card_network(), format::bits(n.saturating_mul(8))));
+        v.push((text::card_network(), format::bits(n)));
     }
     v.extend([
         (text::field_handles(), t.handles.to_string()),
@@ -402,7 +402,7 @@ pub fn totals_lines(t: &Totals) -> Vec<(&'static str, String)> {
         v.push((text::card_gpu(), format::percent(t.gpu)));
     }
     if let Some(n) = t.net_bps {
-        v.push((text::card_network(), format::bits(n.saturating_mul(8))));
+        v.push((text::card_network(), format::bits(n)));
     }
     v.extend([(text::field_handles(), t.handles.to_string()), (text::field_threads(), t.threads.to_string())]);
     v
@@ -703,6 +703,24 @@ mod tests {
         let c = describe_rows(Some(&s), &[&h, &a], &loading);
         let Content::Multi(m) = &c else { panic!("several") };
         assert_eq!((m.totals.processes, m.totals.memory), (2, 400));
+    }
+
+    #[test]
+    fn inspector_network_rates_match_the_process_table_in_bits_per_second() {
+        let mut s = sample();
+        s.procs[2].net_bps = Some(1_000_000);
+        s.procs[3].net_bps = Some(2_000_000);
+        let (a, b) = (row(&s.procs[2]), row(&s.procs[3]));
+        let group = group_row("Child", &s.procs[2]);
+        // Copy uses the same resource and total lines as the visible cards.
+        let network = |rows: &[&Row]| {
+            let text = copy_text(&describe_rows(Some(&s), rows, &loading));
+            text.lines().find(|line| line.starts_with("Network:")).unwrap().to_owned()
+        };
+        assert_eq!(
+            [network(&[&a]), network(&[&group]), network(&[&a, &b])],
+            ["Network: 1.0 Mbps", "Network: 3.0 Mbps", "Network: 3.0 Mbps"]
+        );
     }
 
     #[test]
