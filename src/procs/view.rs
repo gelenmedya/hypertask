@@ -472,6 +472,11 @@ impl ProcessesView {
         window.push_notification(Notification::success(text::copied()), cx);
     }
 
+    /// The button beside the command line in the inspector: that line alone, whole, as the process was started (issue 67).
+    pub(crate) fn copy_command_line(&mut self, line: String, window: &mut Window, cx: &mut Context<Self>) {
+        cx.write_to_clipboard(ClipboardItem::new_string(line));
+        window.push_notification(Notification::success(text::copied()), cx);
+    }
 
     pub fn set_look(&mut self, look: &Look, cx: &mut Context<Self>) {
         self.look = Some(*look);

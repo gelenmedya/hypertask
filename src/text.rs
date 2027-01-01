@@ -898,6 +898,9 @@ pub fn more_members(n: usize) -> String {
 pub fn copy_details() -> &'static str {
     t!("Copy details")
 }
+pub fn copy_command_line() -> &'static str {
+    t!("Copy command line")
+}
 pub fn copy_specs() -> &'static str {
     t!("Copy specs")
 }

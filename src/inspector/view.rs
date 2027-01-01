@@ -64,7 +64,7 @@ pub fn panel(p: Panel, cx: &mut Context<ProcessesView>) -> AnyElement {
     for section in model::sections(c) {
         body = match (section, c) {
             (Section::Curves, _) => body.child(curves(&p)),
-            (Section::Identity, Content::Process(card)) => body.child(identity(card, look)),
+            (Section::Identity, Content::Process(card)) => body.child(identity(card, look, cx)),
             (Section::Resources, Content::Process(card)) => {
                 body.child(heading(text::section_resources(), look)).children(
                     model::resources(card).into_iter().map(|(l, v)| kv(l, div().font_features(tabular()).child(v), look)),
@@ -173,7 +173,7 @@ fn curves(p: &Panel) -> Div {
         .child(chart(1, text::card_memory(), crate::format::bytes(mem), m.memory))
 }
 
-fn identity(card: &model::ProcessCard, look: &Look) -> Div {
+fn identity(card: &model::ProcessCard, look: &Look, cx: &mut Context<ProcessesView>) -> Div {
     let pal = &look.palette;
     v_flex().gap_1().child(heading(text::section_identity(), look)).children(model::identity(card).into_iter().map(
         |(field, shown)| {
@@ -193,6 +193,23 @@ fn identity(card: &model::ProcessCard, look: &Look) -> Div {
                 Shown::Text(t) => div().truncate().child(t.clone()).into_any_element(),
                 Shown::Loading => div().text_color(pal.text_tertiary).child(text::reading()).into_any_element(),
                 Shown::Unavailable => div().text_color(pal.text_tertiary).child(text::not_available()).into_any_element(),
+            };
+            // the command line can be taken alone, without the rest of the details (issue 67)
+            let value = match shown {
+                Shown::Text(line) if field == model::Field::CommandLine => h_flex()
+                    .gap_1()
+                    .items_start()
+                    .child(div().flex_1().min_w_0().child(value))
+                    .child(
+                        Button::new("insp-copy-command-line")
+                            .icon(Icon::new(IconName::Copy))
+                            .xsmall()
+                            .ghost()
+                            .tooltip(text::copy_command_line())
+                            .on_click(cx.listener(move |this, _, window, cx| this.copy_command_line(line.clone(), window, cx))),
+                    )
+                    .into_any_element(),
+                _ => value,
             };
             kv(field.label(), value, look)
         },

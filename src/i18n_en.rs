@@ -415,4 +415,5 @@ pub const EN: &[(&str, &str)] = &[
     ("Quit", "Quit"),
     ("HyperTask is recording usage history", "HyperTask is recording usage history"),
     ("Background recording is unavailable. HyperTask will stay open.", "Background recording is unavailable. HyperTask will stay open."),
+    ("Copy command line", "Copy command line"),
 ];

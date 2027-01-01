@@ -2476,5 +2476,11 @@
   "key": "Background recording is unavailable. HyperTask will stay open.",
   "tr": "Background recording is unavailable. HyperTask will stay open.",
   "en": "Background recording is unavailable. HyperTask will stay open."
+ },
+ {
+  "id": "a6b0af1d",
+  "key": "Copy command line",
+  "tr": "Copy command line",
+  "en": "Copy command line"
  }
 ]
