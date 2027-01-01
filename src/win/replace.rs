@@ -48,10 +48,36 @@ const DEBUGGER: &str = "Debugger";
 pub enum Replacement {
     /// No `Debugger` value: Windows' Task Manager is the one that opens.
     Windows,
-    /// The value points at this program: HyperTask opens in its place.
+    /// HyperTask can restore this value, even if the target has since disappeared.
     Ours { path: String },
     /// The value points at another program (Process Explorer, a debugger): left untouched.
     Other { value: String },
+}
+
+/// What the menu and the success message can report. A stale value still permits Restore, but
+/// cannot launch HyperTask. Keep this check out of the ownership and write decisions.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Status {
+    Windows,
+    Active,
+    Missing,
+    Other { value: String },
+}
+
+impl Replacement {
+    pub fn status(self) -> Status {
+        match self {
+            Self::Windows => Status::Windows,
+            Self::Ours { path } if Path::new(&target_path(&path)).is_file() => Status::Active,
+            Self::Ours { .. } => Status::Missing,
+            Self::Other { value } => Status::Other { value },
+        }
+    }
+}
+
+/// Probe the target on the same background thread as the registry read.
+pub fn status() -> Status {
+    replacement().status()
 }
 
 /// The current state, read without administrator rights (the key is world-readable). Callers read this on a

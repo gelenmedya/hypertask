@@ -79,11 +79,11 @@ pub enum Outcome {
 
 impl Outcome {
     /// A successful helper exit alone cannot tell us what the taskbar will open (40).
-    pub fn verified(self, toggle: Toggle, state: Option<&crate::win::replace::Replacement>) -> Self {
-        use crate::win::replace::Replacement;
+    pub fn verified(self, toggle: Toggle, state: Option<&crate::win::replace::Status>) -> Self {
+        use crate::win::replace::Status;
         match (self, toggle, state) {
-            (Self::Done, Toggle::Replace, Some(Replacement::Ours { .. }))
-            | (Self::Done, Toggle::Restore, Some(Replacement::Windows)) => Self::Done,
+            (Self::Done, Toggle::Replace, Some(Status::Active))
+            | (Self::Done, Toggle::Restore, Some(Status::Windows)) => Self::Done,
             (Self::Done, _, _) => Self::Refused,
             _ => self,
         }
@@ -172,11 +172,24 @@ mod tests {
     }
 
     #[test]
+    fn a_missing_replacement_target_cannot_confirm_success() {
+        use crate::win::replace::{Replacement, Status};
+
+        // A path under the test binary can never exist. No registry access or helper is needed.
+        let path = std::env::current_exe().unwrap().join("hypertask.exe");
+        let missing = Replacement::Ours { path: format!(r#""{}""#, path.display()) }.status();
+        assert_eq!(missing, Status::Missing);
+        assert_eq!(Outcome::Done.verified(Toggle::Replace, Some(&missing)), Outcome::Refused);
+        assert_eq!(Outcome::Done.verified(Toggle::Restore, Some(&missing)), Outcome::Refused);
+    }
+
+    #[test]
     fn a_success_message_needs_the_requested_task_manager_to_be_active() {
         use crate::win::replace::Replacement;
-        let ours = Replacement::Ours { path: "hypertask.exe".into() };
-        let other = Replacement::Other { value: "other.exe".into() };
-        let windows = Replacement::Windows;
+        let exe = std::env::current_exe().unwrap();
+        let ours = Replacement::Ours { path: format!(r#""{}""#, exe.display()) }.status();
+        let other = Replacement::Other { value: "other.exe".into() }.status();
+        let windows = Replacement::Windows.status();
         assert_eq!(Outcome::Done.verified(Toggle::Replace, Some(&ours)), Outcome::Done);
         assert_eq!(Outcome::Done.verified(Toggle::Restore, Some(&windows)), Outcome::Done);
         assert_eq!(Outcome::Done.verified(Toggle::Replace, Some(&windows)), Outcome::Refused);

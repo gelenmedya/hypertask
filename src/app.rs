@@ -299,7 +299,7 @@ pub struct TaskManager {
     /// HyperTask's Start menu shortcut and its key (issue 1); `None` until it has been read.
     shortcut: Option<crate::win::shortcut::State>,
     /// Only the latest background read may update the Task Manager menu (40).
-    replacement: Option<crate::win::replace::Replacement>,
+    replacement: Option<crate::win::replace::Status>,
     replacement_read: Option<Task<()>>,
     changing_replacement: bool,
 }
@@ -1269,7 +1269,7 @@ impl TaskManager {
         if self.changing_replacement {
             return;
         }
-        let read = crate::blocking::run("hypertask-ifeo-read", crate::win::replace::replacement);
+        let read = crate::blocking::run("hypertask-ifeo-read", crate::win::replace::status);
         // Dropping the previous task stops a slower read from putting the old checkmark back.
         self.replacement_read = Some(cx.spawn(async move |this, cx| {
             let state = read.await;
@@ -1288,14 +1288,15 @@ impl TaskManager {
     /// re-read in the background after the toggle settles — a declined prompt or a refused write shows the
     /// truth again rather than a remembered guess, and the registry is never read on the UI thread.
     pub fn toggle_task_manager_replacement(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        use crate::win::replace::Status;
         let (enable, title) = match &self.replacement {
-            Some(crate::win::replace::Replacement::Ours { .. }) => (false, text::confirm_restore_task_manager()),
-            Some(crate::win::replace::Replacement::Other { value }) => {
+            Some(Status::Active | Status::Missing) => (false, text::confirm_restore_task_manager()),
+            Some(Status::Other { value }) => {
                 let value = value.clone();
                 window.push_notification(Notification::warning(text::replacement_other(&value)), cx);
                 return;
             }
-            Some(crate::win::replace::Replacement::Windows) => (true, text::confirm_replace_task_manager()),
+            Some(Status::Windows) => (true, text::confirm_replace_task_manager()),
             // not read yet (or the read failed): nothing honest to offer yet
             None => return,
         };
@@ -1327,7 +1328,7 @@ impl TaskManager {
                         cx.spawn_in(window, async move |this, cx| {
                             let outcome = job.await.unwrap_or(crate::elevate::Outcome::Declined);
                             // whatever the helper reported, read the registry's truth back in the background
-                            let fresh = crate::blocking::run("hypertask-ifeo-read", crate::win::replace::replacement);
+                            let fresh = crate::blocking::run("hypertask-ifeo-read", crate::win::replace::status);
                             let state = fresh.await;
                             let outcome = outcome.verified(toggle, state.as_ref());
                             let _ = cx.update(|window, cx| {
@@ -1472,19 +1473,24 @@ impl TaskManager {
             .small()
             .tooltip(text::task_manager_settings())
             .dropdown_menu_with_anchor(Anchor::TopRight, move |menu, _, _| {
-                use crate::win::replace::Replacement;
+                use crate::win::replace::Status;
                 let replace_item = match &replacement {
-                    Some(Replacement::Ours { .. }) => Some(
-                        PopupMenuItem::new(text::restore_task_manager())
-                            .icon(Icon::new(IconName::Check))
-                            .on_click({
-                                let this = this.clone();
-                                move |_, window, cx| {
-                                    let _ = this.update(cx, |t, cx| t.toggle_task_manager_replacement(window, cx));
-                                }
-                            }),
-                    ),
-                    Some(Replacement::Windows) => Some(
+                    Some(Status::Active | Status::Missing) => {
+                        let restore = text::restore_task_manager();
+                        let item = if replacement == Some(Status::Missing) {
+                            PopupMenuItem::new(format!("{restore} ({})", text::startup_file_missing()))
+                                .icon(Icon::new(IconName::Info).path("icons/triangle-alert.svg"))
+                        } else {
+                            PopupMenuItem::new(restore).icon(Icon::new(IconName::Check))
+                        };
+                        Some(item.on_click({
+                            let this = this.clone();
+                            move |_, window, cx| {
+                                let _ = this.update(cx, |t, cx| t.toggle_task_manager_replacement(window, cx));
+                            }
+                        }))
+                    }
+                    Some(Status::Windows) => Some(
                         PopupMenuItem::new(text::replace_task_manager())
                             .icon(Icon::new(IconName::Info).path("icons/shield.svg"))
                             .on_click({
@@ -1495,7 +1501,7 @@ impl TaskManager {
                             }),
                     ),
                     // another program owns the replacement: said, not changed
-                    Some(Replacement::Other { value }) => {
+                    Some(Status::Other { value }) => {
                         Some(PopupMenuItem::new(text::replacement_other(value)).disabled(true))
                     }
                     // not read yet: nothing to offer rather than a guess
